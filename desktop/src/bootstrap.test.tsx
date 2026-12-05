@@ -15,7 +15,10 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ label: mocks.windowLabel }) }))
 vi.mock('@tauri-apps/plugin-global-shortcut', () => ({ unregisterAll: mocks.unregisterAll }))
-vi.mock('./lib/config-store', () => ({ loadConfigStore: mocks.loadConfigStore }))
+vi.mock('./lib/config-store', () => ({
+	loadConfigStore: mocks.loadConfigStore,
+	readConfig: (_key: string, fallback: unknown) => fallback,
+}))
 vi.mock('./lib/migrations', () => ({ runMigrations: mocks.runMigrations }))
 vi.mock('./root', () => ({ default: () => null }))
 vi.mock('react-dom/client', () => ({ default: { createRoot: () => ({ render: mocks.render }) } }))

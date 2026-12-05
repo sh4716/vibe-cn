@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tauri::{AppHandle, Listener, Manager, Wry};
+use tauri::{AppHandle, Listener, Wry};
 use tauri_plugin_store::{Store, StoreExt};
 
 /// A copy of the last config file that parsed, taken at launch. What a launch falls back to when
@@ -124,8 +124,14 @@ pub fn recover_config_file(config_dir: &Path) {
 /// The settings store, opened with the plugin's autosave off. Call it before anything else opens
 /// the store: whoever opens it first decides how it saves, and later `app.store(...)` calls (and
 /// the webview's `load`) get this same instance, whatever options they pass.
+pub fn get_store(app: &AppHandle) -> Result<Arc<Store<Wry>>> {
+    let path = crate::portable::store_path(app)?;
+    app.store(path).map_err(|error| eyre!("{error:?}"))
+}
+
 pub fn open_store(app: &AppHandle) -> Result<Arc<Store<Wry>>> {
-    app.store_builder(STORE_FILENAME)
+    let path = crate::portable::store_path(app)?;
+    app.store_builder(path)
         .disable_auto_save()
         .build()
         .map_err(|error| eyre!("{error:?}"))
@@ -141,8 +147,8 @@ fn serialize_entries(entries: Vec<(String, serde_json::Value)>) -> Result<Vec<u8
 /// Write the store's current values to `app_config.json`, atomically. The replacement for
 /// `store.save()` everywhere in the app.
 pub fn save_store(app: &AppHandle) -> Result<()> {
-    let store = app.store(STORE_FILENAME).map_err(|error| eyre!("{error:?}"))?;
-    let path = app.path().app_config_dir()?.join(STORE_FILENAME);
+    let store = get_store(app)?;
+    let path = crate::portable::store_path(app)?;
     let _saving = SAVE_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     // Read under the lock: the save that runs last writes the newest values.
     let bytes = serialize_entries(store.entries())?;
@@ -209,7 +215,7 @@ pub fn write_config_atomically(app_handle: AppHandle, contents: String) -> Comma
         return Err(eyre!("config contents are not a JSON object").into());
     }
 
-    let config_dir = app_handle.path().app_config_dir()?;
+    let config_dir = crate::portable::config_dir(&app_handle)?;
     fs::create_dir_all(&config_dir).context("create app config directory")?;
     let path = config_dir.join(STORE_FILENAME);
     {

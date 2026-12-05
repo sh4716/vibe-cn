@@ -23,6 +23,7 @@ export const CONFIG_KEYS = {
 	// Model
 	modelPath: 'model.path',
 	modelDisplayNames: 'model.displayNames',
+	modelMirrorUrl: 'model.mirrorUrl',
 	gpuDevice: 'model.gpuDevice',
 	noGpu: 'model.noGpu',
 	/** Models that ran out of GPU memory here, loaded on the CPU from then on. */
@@ -39,6 +40,7 @@ export const CONFIG_KEYS = {
 
 	// Transcription
 	modelOptions: 'transcription.modelOptions',
+	forceSimplifiedChinese: 'transcription.forceSimplifiedChinese',
 	ffmpegOptions: 'transcription.ffmpegOptions',
 	advancedOptions: 'transcription.advancedOptions',
 	recentLanguages: 'transcription.recentLanguages',

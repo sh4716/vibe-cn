@@ -178,7 +178,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 			console.warn('native picker unavailable:', error)
 		}
 		if (!picked) {
-			const selected = await dialog.open({ multiple: true, filters: [{ name: 'Audio or Video files', extensions: mediaExtensions }] })
+			const selected = await dialog.open({ multiple: true, filters: [{ name: m.supportsFormats(), extensions: mediaExtensions }] })
 			if (!selected) return
 			picked = Array.isArray(selected) ? selected : [selected]
 		}
@@ -236,7 +236,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 					return
 				}
 				if (!preference.modelPath || !models.some((model) => model.path === preference.modelPath)) {
-					preference.setModelPath(models[0].path)
+					const recommended = await invoke<string | null>('select_recommended_model').catch(() => null)
+					const matched = recommended ? models.find((model) => model.path === recommended) : null
+					preference.setModelPath(matched?.path ?? models[0].path)
 				}
 			} catch (error) {
 				console.error(error)

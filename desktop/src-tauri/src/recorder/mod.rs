@@ -157,9 +157,7 @@ fn recorder(app: &AppHandle) -> Arc<Recorder> {
     if let Some(state) = app.try_state::<Arc<Recorder>>() {
         return state.inner().clone();
     }
-    let root = app
-        .path()
-        .app_local_data_dir()
+    let root = crate::portable::local_data_dir(app)
         .unwrap_or_else(|error| {
             tracing::error!("no app local data dir, recording into the staging folder: {error}");
             crate::ffmpeg::get_vibe_temp_folder()

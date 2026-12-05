@@ -1,7 +1,7 @@
 use super::{
-    check_model_files_in, cleanup_partial_downloads_in, download_client, leftover_may_be_complete, partial_path,
-    publish_download, remove_if_exists, validate_model_file, verify_finished_download, ActivePart, DownloadError,
-    DownloadFailure, DownloadIntegrity, MIN_MODEL_SIZE, PARTIAL_MAX_AGE,
+    build_download_urls, check_model_files_in, cleanup_partial_downloads_in, download_client, leftover_may_be_complete,
+    partial_path, publish_download, remove_if_exists, validate_model_file, verify_finished_download, ActivePart,
+    DownloadError, DownloadFailure, DownloadIntegrity, MIN_MODEL_SIZE, PARTIAL_MAX_AGE,
 };
 use std::{
     fs,
@@ -249,6 +249,60 @@ fn only_an_interrupted_download_carries_a_code() {
     )));
     let json = serde_json::to_value(&other).unwrap();
     assert!(json.as_str().unwrap().contains("Corrupt download"));
+}
+
+#[test]
+fn mirror_rewrites_huggingface_first_and_keeps_original_as_fallback() {
+    let urls = build_download_urls(
+        "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin".into(),
+        vec![
+            "https://github.com/thewh1teagle/vibe/releases/download/model-files-v1.0/ggml-small.bin".into(),
+        ],
+        true,
+        Some("https://hf-mirror.com/"),
+    )
+    .unwrap();
+    assert_eq!(
+        urls,
+        vec![
+            "https://hf-mirror.com/ggerganov/whisper.cpp/resolve/main/ggml-small.bin",
+            "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin",
+            "https://github.com/thewh1teagle/vibe/releases/download/model-files-v1.0/ggml-small.bin",
+        ]
+    );
+}
+
+#[test]
+fn official_huggingface_setting_disables_mirror_rewrite() {
+    let urls = build_download_urls(
+        "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin".into(),
+        vec![],
+        true,
+        Some("https://huggingface.co"),
+    )
+    .unwrap();
+    assert_eq!(
+        urls,
+        vec!["https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin"]
+    );
+}
+
+#[test]
+fn custom_unverified_url_still_uses_user_mirror_and_falls_back_to_origin() {
+    let urls = build_download_urls(
+        "https://huggingface.co/org/repo/resolve/main/custom.bin".into(),
+        vec!["https://untrusted.example/custom.bin".into()],
+        false,
+        Some("https://mirror.example.cn"),
+    )
+    .unwrap();
+    assert_eq!(
+        urls,
+        vec![
+            "https://mirror.example.cn/org/repo/resolve/main/custom.bin",
+            "https://huggingface.co/org/repo/resolve/main/custom.bin",
+        ]
+    );
 }
 
 /// Network: `cargo test redirects_stay_on_https -- --ignored`. Hugging Face and GitHub both

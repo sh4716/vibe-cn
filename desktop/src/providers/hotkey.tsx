@@ -228,6 +228,7 @@ export function HotkeyProvider({ children }: { children: ReactNode }) {
 					path,
 					...withoutUnsupportedOptions(preferenceRef.current.modelOptions, preferenceRef.current.modelMetadata?.capabilities),
 					...(requiresVad ? { vad_model: `${modelsFolder}/${config.vadModelFilename}` } : {}),
+					force_simplified_chinese: preferenceRef.current.forceSimplifiedChinese,
 				}
 				const startedAt = performance.now()
 				const res: transcript.Transcript = await invoke('transcribe', { options, transcriptionId: `hotkey-${crypto.randomUUID()}` })

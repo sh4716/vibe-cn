@@ -9,12 +9,12 @@
 use std::path::PathBuf;
 
 use base64::Engine;
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 
 use super::memory::Staged;
 
 fn dir(app: &AppHandle) -> Option<PathBuf> {
-    Some(app.path().app_cache_dir().ok()?.join("updates"))
+    Some(crate::portable::cache_dir(app).ok()?.join("updates"))
 }
 
 #[cfg(unix)]

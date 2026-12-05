@@ -1,119 +1,137 @@
 <p align="center">
-  <a target="blank" href="https://github.com/thewh1teagle/vibe">
-    <img
-        width="96px"
-        alt="Vibe logo"
-        src="./design/logo.png"
-    />
-  </a>
+  <img width="96px" alt="Vibe-CN logo" src="./design/logo.png" />
 </p>
 
-<h1 align="center">Vibe - Transcribe on your own!</h1>
+<h1 align="center">Vibe-CN · 中文方言双引擎离线转写便携版</h1>
 
 <p align="center">
-  <strong>⌨️ Transcribe audio and video right on your device</strong>
-  <br/>
+  <strong>基于 <a href="https://github.com/thewh1teagle/vibe">thewh1teagle/vibe</a> v3.4.0 深度中文化与本地化重构的 Windows 离线音视频转文字工具</strong>
 </p>
 
 <p align="center">
-  <a target="_blank" href="https://thewh1teagle.github.io/vibe/">
-    🔗 Download Vibe
-  </a>
-    &nbsp; | &nbsp; Give it a Star ⭐ | &nbsp;
-    <a target="_blank" href="https://thewh1teagle.github.io/vibe/?action=support-vibe">Support the project 🤝</a>
+  简体中文默认 · 双引擎（sherpa-onnx + whisper.cpp）· 20+ 中国方言 · 离线说话人分离 · 局域网中文手机扫码传录音 · 内置 yt-dlp · 解压即用
 </p>
-
-<hr />
-
-## Screenshots
 
 <p align="center">
-	<a target="_blank" href="https://thewh1teagle.github.io/vibe/">
-    	<img width=720 src="./design/app-preview-light.png">
-	</a>
+  <a href="./README.en.md">Upstream English README</a> ·
+  <a href="#核心增强对比">功能对比</a> ·
+  <a href="#内置模型与引擎">模型说明</a> ·
+  <a href="#从源码构建与打包">从源码构建</a> ·
+  <a href="#开源协议与致谢">开源致谢</a>
 </p>
 
-# Features 🌟
+---
 
-- 🌍 Transcribe almost every language
-- 🔒 Ultimate privacy: fully offline transcription, no data ever leaves your device
-- 🎨 User friendly design
-- 🎙️ Transcribe audio / video
-- 🎶 Option to transcribe audio from popular websites (YouTube, Vimeo, Facebook, Twitter and more!)
-- 📂 Batch transcribe multiple files!
-- 📝 Support `SRT`, `VTT`, `TXT`, `HTML`, `PDF`, `JSON`, `DOCX` formats
-- 👀 Realtime preview
-- 🤖 Supports Whisper, Nemotron 3.5, and Parakeet TDT v3 models
-- ✨ Summarize transcripts: Get quick, multilingual summaries using the Claude API
-- 🧠 Ollama support: Do local AI analysis and batch summaries with Ollama
-- 🌐 Translate to English from any language
-- 🖨️ Print transcript directly to any printer
-- 🔄 Automatic updates
-- 💻 Optimized for `GPU` (`macOS`, `Windows`, `Linux`)
-- 🎮 Optimized for `Nvidia` / `AMD` / `Intel` GPUs! (`Vulkan`/`CoreML`)
-- 🔧 Total Freedom: Customize Models Easily via Settings
-- ⚙️ Model arguments for advanced users
-- ⏳ Transcribe system audio
-- 🎤 Transcribe from microphone
-- 🖥️ CLI support: Use Vibe directly from the command line interface! (see `--help`)
-- 👥 Speaker diarization
-- 🎬 Stable timestamps mode for subtitle/movie-grade timing (VAD-backed, slower)
-- 📱 Record from your phone: scan a QR code once, then your computer does the transcribing and sends the text straight back — works on iOS and Android with nothing to install from an app store
-- 📥 Integrate custom models from your own site: Use `vibe://download/?url=<model url>`
-- 📹 Choose caption length optimized for videos / reels
-- ⚡ HTTP API with Swagger docs and agent skills
+## 为什么要做 Vibe-CN？
 
-# Supported platforms 🖥️
+原版 [Vibe](https://github.com/thewh1teagle/vibe) 是一款界面优雅、交互出色的跨平台离线转写桌面应用，但国内用户直接上手通常会遇到几个痛点：
+- 仅支持 Whisper / GGUF，对**中国各地方言、快节奏通话录音**识别率较弱；
+- 首次启动需要连接海外 HuggingFace 下载模型、连接 GitHub 下载 `yt-dlp`；
+- 手机扫码传录音跳转到海外英文 GitHub Pages 并依赖海外 `iroh.network` 中继，国内基本无法连通；
+- Whisper 输出中文时经常夹杂繁体字，且默认安装会写入系统盘 `AppData`。
 
-`MacOS`
-`Windows`
-`Linux`
+**Vibe-CN** 在完整保留原版全部功能（批量转写、实时预览、音视频/链接/麦克风/系统内录、SRT/VTT/TXT/PDF/DOCX/JSON 导出、Ollama 本地 AI 摘要、全局听写、HTTP API）的基础上，针对中文与国内离线使用场景做了全面重构。
 
-# Contribute 🤝
+---
 
-## Developers
+## 核心增强对比
 
-Get started with local development [here](docs/BUILDING.md).
+| 能力 | 原版 Vibe v3.4.0 | Vibe-CN 便携增强版 |
+|---|---|---|
+| **离线推理引擎** | 仅 `whisper.cpp` / GGUF | **`sherpa-onnx` C-API + `whisper.cpp` 双引擎并存**，零 Python 依赖 |
+| **中文与方言识别** | 依赖 Whisper（方言易幻觉/重复） | 默认内置 **FireRedASR2-AED（2026 小红书开源）** + CT-Transformer 离线标点，支持普通话及 20+ 中国方言；另内置 **SenseVoiceSmall** 与 **Whisper Small** |
+| **离线说话人分离** | 仅 Whisper 引擎支持（Nemotron） | **全引擎支持**：`sherpa-onnx` 引擎集成 **Reverb Diarization v1 + 阿里 3D-Speaker CAM++ 中文声纹**，快节奏双人/多人通话按说话人轮次拆段并标注 `说话人 1 / 说话人 2` |
+| **手机扫码传录音** | 跳转海外英文 GitHub Pages + 海外中继 | **彻底重构为本地局域网 HTTP 服务 + 内置纯中文手机网页**，同 Wi-Fi 秒开，零外网流量，自动避开代理 TUN 虚拟网卡并兼容微信扫码提示 |
+| **视频链接转写** | 首次需连 GitHub 下载 `yt-dlp` | **便携包直接内置 `yt-dlp.exe`**，粘贴 B 站、微博、播客、YouTube 等链接开箱即用 |
+| **简繁与中文界面** | 易输出繁体中文、部分未汉化 | 823 项完整简体中文界面；默认开启 **OpenCC 强制输出简体中文**（自动识别模式下不误改日文汉字） |
+| **模型镜像与便携化** | 直连 HuggingFace、写 `AppData` | 默认 **`hf-mirror.com` 国内镜像优先**（失败自动回退并校验 SHA-256）；完整 Windows **绿色便携模式**（`portable.flag`、`data/`、`models/` 全部就地保存，支持中文路径）；禁用上游自动更新、默认关闭遥测 |
 
-Ideas, bug reports and translation fixes are welcome — please [open an issue](https://github.com/thewh1teagle/vibe/issues).
-Pull requests are limited to a few collaborators. See [CONTRIBUTE.md](CONTRIBUTE.md).
+---
 
-# Community
+## 内置模型与引擎
 
-[![Discord](https://img.shields.io/badge/chat-discord-7289da.svg)](https://discord.gg/EcxWSstQN8)
+> 本仓库仅保存**源代码与打包脚本**，不包含数 GB 的二进制模型权重与编译产物。开箱即用的便携整合包请前往 [Releases](https://github.com/sh4716/vibe-cn/releases) 或配套网盘获取。
 
-# Roadmap 🛣️
+便携整合包预置以下离线组件（均可在「设置 → 模型」一键切换，亦可通过内置国内镜像按需扩展 Whisper Large v3 Turbo / BELLE-2 Large v3 等模型）：
 
-You can see the roadmap in [Vibe-Roadmap](https://github.com/users/thewh1teagle/projects/5/views/1)
+1. **FireRedASR2-AED（默认主力 · 2026 小红书开源，Apache-2.0）**
+   - 覆盖普通话、川渝/粤/吴/东北/河南/闽南等 20+ 中国方言口音及中英混说；
+   - 搭配 `silero_vad.onnx` + `CT-Transformer` 离线标点 + `Reverb v1 / 3D-Speaker CAM++` 说话人分离；
+   - 不挑显卡，普通 4 核 CPU 即可稳定运行。
+2. **SenseVoiceSmall（极速轻量 · 阿里通义开源，Apache-2.0）**
+   - 228 MB，纯 CPU 极速出稿，支持中 / 粤 / 英 / 日 / 韩，自带标点与数字规整（ITN），同样支持离线说话人分离。
+3. **Whisper Small（全球 100 语种 · OpenAI，MIT）**
+   - 466 MB，支持 Vulkan GPU 加速、约 100 种语言及翻译为英文，内置 `ggml-silero-v6.2.0.bin` 与 `nemotron-3-diarization-Q8_0.gguf`。
 
-# Add translation 🌐
+---
 
-See the [translation guide](docs/TRANSLATIONS.md).
+## 局域网中文手机端传录音
 
-# Docs 📄
+1. 在电脑端打开「设置 → 手机」，开启 **「开启手机局域网接收」**（首次弹出 Windows 防火墙提示请勾选「专用网络」并允许）。
+2. 确保手机与电脑处于**同一 Wi-Fi**，用手机相机或浏览器扫描二维码，即刻打开内置中文网页（`http://<电脑局域网IP>:17865`）。
+3. 选择手机通话录音（`.m4a` / `.amr`）、语音备忘录或音视频文件，点击上传即可调用电脑离线引擎实时流式回传带时间戳与说话人标签的文字，支持一键复制与导出 TXT，同时自动保存到电脑端 Vibe 的「最近记录」。
 
-see [Vibe Docs](https://github.com/thewh1teagle/vibe/tree/main/docs)
+---
 
-# I want to know more!
+## 关键代码目录说明
 
-Medium [post](https://medium.com/@thewh1teagle/creating-vibe-multilingual-audio-transcription-872ab6d9dbb0)
+- [desktop/src-tauri/src/sherpa.rs](desktop/src-tauri/src/sherpa.rs)：原生 `sherpa-onnx` v2.0.3 C-API 动态库封装（FireRedASR2 / SenseVoice / Silero VAD / CT-Transformer 标点 / Reverb + 3D-Speaker 离线说话人分离）
+- [desktop/src-tauri/src/handoff/lan.rs](desktop/src-tauri/src/handoff/lan.rs) & [phone_ui.html](desktop/src-tauri/src/handoff/phone_ui.html)：内嵌局域网 HTTP 接收服务与自包含纯中文手机端页面
+- [desktop/src-tauri/src/portable.rs](desktop/src-tauri/src/portable.rs)：Windows 绿色便携模式路径重定向、显卡探测与首启自动选模
+- [desktop/src-tauri/src/zh_convert.rs](desktop/src-tauri/src/zh_convert.rs) & `zh_data/`：内置 OpenCC 词典繁转简与日语保护
+- [desktop/src-tauri/src/cmd/download.rs](desktop/src-tauri/src/cmd/download.rs)：国内 HuggingFace 镜像自动重写、失败回退与 SHA-256 校验
+- [desktop/src-tauri/src/cmd/ytdlp.rs](desktop/src-tauri/src/cmd/ytdlp.rs)：便携目录内置 `yt-dlp.exe` 探测与调用
+- [i18n/desktop/zh-CN.json](i18n/desktop/zh-CN.json)：完整简体中文语言包
+- [scripts/package-cn-portable.ps1](scripts/package-cn-portable.ps1)：Windows x64 双引擎便携版自解压 `.exe` / `.zip` 自动化打包脚本
 
-# Issue report
+---
 
-You can open [new issue](https://github.com/thewh1teagle/vibe/issues/new?assignees=octocat&labels=bug&projects=&template=bug_report.yaml&title=[Short+title]) and it's recommend to check [DEBUG.md](docs/DEBUG.md) first.
+## 从源码构建与打包
 
-# Privacy Policy 🔒
+### 环境要求（Windows x64）
+- Node.js 20+ 与 `pnpm`
+- Rust 工具链（MSVC `x86_64-pc-windows-msvc`）与 Visual Studio C++ Build Tools
+- 7-Zip（仅打包自解压 `.exe` / `.zip` 时需要）
 
-Your privacy is important to us. Please review our [Privacy Policy](http://thewh1teagle.github.io/vibe/?action=open-privacy-policy) to understand how we handle your data.
+### 1. 运行测试
+```powershell
+# 前端类型检查与单元测试
+cd desktop
+pnpm install
+pnpm i18n:generate
+pnpm exec tsc --noEmit
+pnpm test -- --run
 
-# Credits
+# Rust 后端单元测试（含 sherpa C-ABI 布局、局域网服务、繁简转换、镜像回退等）
+cd src-tauri
+cargo test
+```
 
-Thanks for [tauri.app](https://tauri.app/) for making the best apps framework I ever seen
+### 2. 构建正式版 `vibe.exe`
+> 注意：请务必使用 `pnpm tauri build --no-bundle`（而不是单独 `cargo build --release`），以确保前端静态资源正确内嵌进 `vibe.exe`。
 
-Thanks for [github.com/whisper.cpp](https://github.com/ggerganov/whisper.cpp) for outstanding interface for the AI model.
+```powershell
+cd desktop
+pnpm tauri build --no-bundle
+```
 
-Thanks for [openai.com](https://openai.com/) for their amazing [Whisper model](https://openai.com/research/whisper)
+产物位于 `target\release\vibe.exe`。
 
-Thanks for [github.com](https://github.com/) for their support in open source projects, providing infastructure completely free.
+### 3. 组装便携整合包
+将所需的 sidecar（`vibe-server.exe`、`ffmpeg.exe`）、`yt-dlp.exe`、`sherpa-onnx` v2.0.3 DLL 及离线模型文件放入本地缓存目录后，执行：
 
-And for all the amazing open source frameworks and libraries which this project uses...
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\package-cn-portable.ps1 -ModelsCache "D:\path\to\models-cache" -OutDir ".\dist"
+```
+
+---
+
+## 开源协议与致谢
+
+本项目遵循上游 [MIT License](./LICENSE)。感谢以下优秀开源项目与模型团队：
+
+- **上游桌面应用**：[thewh1teagle/vibe](https://github.com/thewh1teagle/vibe)（MIT）
+- **离线推理引擎**：[k2-fsa/sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)（Apache-2.0）、[ggml-org/whisper.cpp](https://github.com/ggml-org/whisper.cpp)（MIT）
+- **语音识别模型**：小红书 [FireRedASR2-AED](https://github.com/FireRedTeam/FireRedASR2S)（Apache-2.0）、阿里通义 [SenseVoice](https://github.com/FunAudioLLM/SenseVoice)（Apache-2.0）、OpenAI [Whisper](https://github.com/openai/whisper)（MIT）
+- **说话人分离、VAD 与标点**：Rev.ai [Reverb Diarization v1](https://huggingface.co/Revai/reverb-diarization-v1)（Apache-2.0）、阿里 [3D-Speaker CAM++](https://github.com/modelscope/3D-Speaker)（Apache-2.0）、FunASR CT-Transformer（MIT）、Silero VAD（MIT）、NVIDIA Nemotron Diarization（OpenMDW-1.1）
+- **工具与词典**：[OpenCC](https://github.com/BYVoid/OpenCC)（Apache-2.0）、[yt-dlp](https://github.com/yt-dlp/yt-dlp)（Unlicense）、[FFmpeg](https://ffmpeg.org/)

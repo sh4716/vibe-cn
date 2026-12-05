@@ -9,6 +9,7 @@
 use serde::{Deserialize, Serialize};
 
 /// ALPN negotiated by both sides of the handoff.
+#[allow(dead_code)]
 pub const ALPN: &[u8] = b"vibe/handoff/0";
 
 /// Reject headers larger than this (bytes).

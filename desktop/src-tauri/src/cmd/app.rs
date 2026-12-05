@@ -1,4 +1,3 @@
-use crate::config::STORE_FILENAME;
 use crate::ffmpeg;
 use eyre::Context;
 
@@ -7,7 +6,17 @@ use eyre::Context;
 #[tauri::command]
 pub async fn is_online(timeout: Option<u64>) -> CommandResult<bool> {
     let timeout = std::time::Duration::from_millis(timeout.unwrap_or(2000));
-    let targets = ["1.1.1.1:80", "1.1.1.1:53", "8.8.8.8:53", "8.8.8.8:80"];
+    // Include reliable domestic DNS/HTTPS endpoints alongside international ones so mainland China users
+    // behind corporate or ISP firewalls are not falsely flagged as offline.
+    let targets = [
+        "223.5.5.5:53",
+        "119.29.29.29:53",
+        "223.5.5.5:443",
+        "1.1.1.1:53",
+        "8.8.8.8:53",
+        "1.1.1.1:80",
+        "8.8.8.8:80",
+    ];
 
     let tasks = targets.iter().map(|addr| async move {
         tokio::time::timeout(timeout, tokio::net::TcpStream::connect(addr))
@@ -21,8 +30,6 @@ pub async fn is_online(timeout: Option<u64>) -> CommandResult<bool> {
 use crate::error::CommandResult;
 use serde_json::Value;
 use std::path::PathBuf;
-use tauri::Manager;
-use tauri_plugin_store::StoreExt;
 
 #[tauri::command]
 pub fn get_commit_hash() -> String {
@@ -52,7 +59,7 @@ pub fn track_analytics_event(app_handle: tauri::AppHandle, name: String, props: 
 
 #[tauri::command]
 pub fn get_logs_folder(app_handle: tauri::AppHandle) -> CommandResult<PathBuf> {
-    Ok(app_handle.path().app_config_dir()?)
+    Ok(crate::portable::config_dir(&app_handle)?)
 }
 
 #[tauri::command]
@@ -75,14 +82,20 @@ pub async fn show_temp_path() -> CommandResult<()> {
 
 #[tauri::command]
 pub fn get_models_folder(app_handle: tauri::AppHandle) -> CommandResult<PathBuf> {
-    let store = app_handle.store(STORE_FILENAME)?;
+    let store = crate::cmd::config::get_store(&app_handle)?;
 
     let models_folder = store.get("models_folder").and_then(|p| p.as_str().map(PathBuf::from));
     if let Some(models_folder) = models_folder {
-        tracing::debug!("models folder: {:?}", models_folder);
-        return Ok(models_folder);
+        if !crate::portable::is_portable() || models_folder.is_dir() {
+            tracing::debug!("models folder: {:?}", models_folder);
+            return Ok(models_folder);
+        }
+        tracing::warn!(
+            "saved models_folder {:?} does not exist in portable mode; falling back to bundled models dir",
+            models_folder
+        );
     }
-    let path = app_handle.path().app_local_data_dir().context("Can't get data directory")?;
+    let path = crate::portable::default_models_dir(&app_handle)?;
     Ok(path)
 }
 

@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import * as fsExt from '@tauri-apps/plugin-fs'
 import { load } from '@tauri-apps/plugin-store'
-import * as config from './config'
+import { getResolvedStoreFilename } from './config-store'
 import { NamedPath } from './types'
 
 export function openSettingsSection(scrollTo: string) {
@@ -10,10 +10,13 @@ export function openSettingsSection(scrollTo: string) {
 
 export async function resetApp() {
 	const modelPath = localStorage.getItem('model_path')
+	let portable = false
 	try {
-		const store = await load(config.storeFilename)
+		portable = await invoke<boolean>('is_portable_mode').catch(() => false)
+		const store = await load(getResolvedStoreFilename())
 		await store.clear()
-		if (modelPath) {
+		await invoke('save_app_config').catch(() => undefined)
+		if (modelPath && !portable) {
 			try {
 				await fsExt.remove(modelPath)
 			} catch (e) {
@@ -24,7 +27,7 @@ export async function resetApp() {
 		console.error(e)
 	} finally {
 		localStorage.clear()
-		location.href = '/setup'
+		location.href = portable ? '/' : '/setup'
 	}
 }
 

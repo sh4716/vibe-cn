@@ -225,6 +225,9 @@ fn sha256_file(path: &Path) -> Result<String> {
 /// Minimum size plus GGML/GGUF magic. This is what stands between a truncated download (or an HTML
 /// error page) and a file the app hands to server as if it were a model.
 pub fn validate_model_file(path: &Path) -> Result<()> {
+    if crate::sherpa::is_sherpa_model_path(path) {
+        return crate::sherpa::validate_manifest_file(path);
+    }
     let size = std::fs::metadata(path)
         .context(format!("Failed to read the size of {}", path.display()))?
         .len();
@@ -474,6 +477,101 @@ pub(super) async fn fill_and_verify(
     }
 }
 
+/// Config key storing the user's preferred HuggingFace mirror base URL (e.g. `https://hf-mirror.com`).
+pub const MODEL_MIRROR_URL_KEY: &str = "model.mirrorUrl";
+
+fn is_huggingface_host(host: &str) -> bool {
+    host.eq_ignore_ascii_case("huggingface.co") || host.eq_ignore_ascii_case("www.huggingface.co")
+}
+
+/// Normalize a user-supplied mirror base URL (`https://hf-mirror.com`). Returns `None` when the
+/// setting is empty, invalid, non-https, or points back to official HuggingFace.
+pub(super) fn normalize_mirror_base(raw: Option<&str>) -> Option<reqwest::Url> {
+    let trimmed = raw?.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        return None;
+    }
+    let parsed = reqwest::Url::parse(trimmed).ok()?;
+    if parsed.scheme() != "https" {
+        return None;
+    }
+    let host = parsed.host_str()?;
+    if is_huggingface_host(host) {
+        return None;
+    }
+    Some(parsed)
+}
+
+/// Rewrite a HuggingFace URL onto `mirror_base`, keeping the original path and query.
+pub(super) fn rewrite_huggingface_url(url: &reqwest::Url, mirror_base: &reqwest::Url) -> Option<String> {
+    let host = url.host_str()?;
+    if !is_huggingface_host(host) {
+        return None;
+    }
+    let base = mirror_base.as_str().trim_end_matches('/');
+    let mut rewritten = format!("{base}{}", url.path());
+    if let Some(query) = url.query() {
+        rewritten.push('?');
+        rewritten.push_str(query);
+    }
+    reqwest::Url::parse(&rewritten).ok().map(|u| u.to_string())
+}
+
+/// Build the ordered candidate URL list for a model download:
+/// configured HuggingFace mirror first, followed by the original URL (and verified catalog mirrors).
+pub(super) fn build_download_urls(
+    primary: String,
+    mirrors: Vec<String>,
+    hash_checked: bool,
+    mirror_base: Option<&str>,
+) -> Result<Vec<String>> {
+    let mirror = normalize_mirror_base(mirror_base);
+    let mut parsed_candidates = Vec::new();
+    for (idx, candidate) in std::iter::once(primary).chain(mirrors).enumerate() {
+        if !hash_checked && idx > 0 {
+            // Without a catalog SHA-256 hash, ignore extra third-party mirrors (but still allow
+            // the user's own configured HuggingFace mirror + original URL fallback below).
+            break;
+        }
+        let parsed = reqwest::Url::parse(&candidate).context("Invalid model URL")?;
+        if parsed.scheme() != "https" {
+            bail!("Model downloads must use https, got {}", parsed.scheme());
+        }
+        parsed_candidates.push(parsed);
+    }
+
+    let mut urls = Vec::new();
+    let mut push_unique = |candidate: String| {
+        if !urls.contains(&candidate) {
+            urls.push(candidate);
+        }
+    };
+
+    // Pass 1: try rewritten mirror URLs for any HuggingFace sources first.
+    if let Some(ref mirror_url) = mirror {
+        for parsed in &parsed_candidates {
+            if let Some(rewritten) = rewrite_huggingface_url(parsed, mirror_url) {
+                push_unique(rewritten);
+            }
+        }
+    }
+    // Pass 2: always keep original URLs (and non-HF mirrors) as automatic fallback.
+    for parsed in parsed_candidates {
+        push_unique(parsed.to_string());
+    }
+    Ok(urls)
+}
+
+fn configured_mirror_base(app_handle: &tauri::AppHandle) -> Option<String> {
+    let Ok(store) = crate::cmd::config::get_store(app_handle) else {
+        return Some(crate::portable::DEFAULT_MODEL_MIRROR_URL.to_string());
+    };
+    match store.get(MODEL_MIRROR_URL_KEY) {
+        Some(value) => value.as_str().map(str::to_string),
+        None => Some(crate::portable::DEFAULT_MODEL_MIRROR_URL.to_string()),
+    }
+}
+
 #[tauri::command]
 pub async fn download_model(
     app_handle: tauri::AppHandle,
@@ -485,24 +583,14 @@ pub async fn download_model(
 ) -> std::result::Result<DownloadModelResult, DownloadError> {
     tracing::debug!("Download model invoked! with path {}", path);
 
-    let mut urls = Vec::new();
-    for candidate in std::iter::once(url).chain(mirrors.unwrap_or_default()) {
-        let parsed = reqwest::Url::parse(&candidate).context("Invalid model URL")?;
-        if parsed.scheme() != "https" {
-            return Err(eyre!("Model downloads must use https, got {}", parsed.scheme()).into());
-        }
-        if !urls.contains(&parsed.to_string()) {
-            urls.push(parsed.to_string());
-        }
-    }
+    let integrity = integrity.unwrap_or_default();
+    let mirror_base = configured_mirror_base(&app_handle);
+    let urls = build_download_urls(url, mirrors.unwrap_or_default(), integrity.sha256.is_some(), mirror_base.as_deref())?;
+    tracing::info!("resolved model download URLs (mirror-first): {:?}", urls);
+
     let models_folder = get_models_folder(app_handle.clone()).map_err(DownloadError::Other)?;
     let destination = resolve_model_destination(&models_folder, Path::new(&path))?;
 
-    let integrity = integrity.unwrap_or_default();
-    // A mirror is only as good as the check on what it served: without a hash, stay with the URL.
-    if integrity.sha256.is_none() {
-        urls.truncate(1);
-    }
     let outcome = download_to_partial(&app_handle, &urls, &destination, &integrity, true)
         .await
         .map_err(DownloadError::from_failure)?;

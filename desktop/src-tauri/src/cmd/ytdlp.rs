@@ -161,7 +161,7 @@ pub async fn download_ytdlp(app_handle: AppHandle, version: String) -> CommandRe
         .await?;
     let sha256 = parse_sha256_sums(&sums, asset)?;
 
-    let folder = app_handle.path().app_local_data_dir().context("Can't get data directory")?;
+    let folder = crate::portable::local_data_dir(&app_handle)?;
     std::fs::create_dir_all(&folder).context("Failed to create the data directory")?;
     let integrity = DownloadIntegrity {
         size: None,
@@ -181,17 +181,58 @@ pub async fn download_ytdlp(app_handle: AppHandle, version: String) -> CommandRe
     }
 }
 
+fn resolve_ytdlp_path(app_handle: &AppHandle) -> Option<PathBuf> {
+    let name = get_binary_name();
+    // 1. Prefer user-updated copy in data/ (if present) so manual updates take precedence.
+    if let Ok(data_dir) = crate::portable::local_data_dir(app_handle) {
+        let in_data = data_dir.join(name);
+        if in_data.is_file() {
+            return Some(in_data);
+        }
+    }
+    // 2. Bundled copy beside Vibe.exe (survives resetting data/).
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let beside_exe = dir.join(name);
+            if beside_exe.is_file() {
+                return Some(beside_exe);
+            }
+        }
+    }
+    // 3. Resource dir fallback.
+    if let Ok(res_dir) = app_handle.path().resource_dir() {
+        let in_res = res_dir.join(name);
+        if in_res.is_file() {
+            return Some(in_res);
+        }
+    }
+    None
+}
+
+#[tauri::command]
+pub fn ytdlp_exists(app_handle: AppHandle) -> bool {
+    resolve_ytdlp_path(&app_handle).is_some()
+}
+
 #[tauri::command]
 pub async fn download_audio(app_handle: AppHandle, url: String, out_path: String) -> CommandResult<()> {
     tracing::debug!("download audio {}", url);
     let url = validate_media_url(&url)?;
     let out_path = validate_out_path(&out_path, &get_vibe_temp_folder())?;
     let out_path = out_path.to_string_lossy().to_string();
-    let name = get_binary_name();
-    let path = app_handle.path().app_local_data_dir().context("Can't get data directory")?;
-    let path = path.join(name);
+    let path = resolve_ytdlp_path(&app_handle)
+        .ok_or_else(|| eyre!("未找到 yt-dlp 组件，请先在设置中安装或将 yt-dlp.exe 放入软件目录"))?;
     tracing::debug!("path is {}", path.display());
-    let ffmpeg_path = get_ffmpeg_path();
+    let ffmpeg_path = {
+        let found = get_ffmpeg_path();
+        if !found.is_empty() {
+            found
+        } else {
+            crate::ffmpeg::recording_ffmpeg_path(&app_handle)
+                .map(|p| p.to_string_lossy().to_string())
+                .unwrap_or_default()
+        }
+    };
 
     // Set permission
     #[cfg(unix)]

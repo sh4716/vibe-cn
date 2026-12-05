@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { withoutUnsupportedOptions, type ModelCapabilities } from './model'
+import { getFriendlyModelName, isModelFile, withoutUnsupportedOptions, type ModelCapabilities } from './model'
 
 const whisper: ModelCapabilities = {
 	engine: 'whisper',
@@ -29,5 +29,14 @@ describe('withoutUnsupportedOptions', () => {
 	it('leaves the options alone when no capabilities are known yet', () => {
 		expect(withoutUnsupportedOptions(options, null)).toEqual(options)
 		expect(withoutUnsupportedOptions(options, undefined)).toBe(options)
+	})
+})
+
+describe('sherpa model extension support', () => {
+	it('recognizes .sherpa manifests as valid transcription models with Chinese display names', () => {
+		expect(isModelFile('firered-asr2-aed-zh.sherpa')).toBe(true)
+		expect(isModelFile('sensevoice-small.sherpa')).toBe(true)
+		expect(getFriendlyModelName('firered-asr2-aed-zh.sherpa')).toContain('FireRedASR2-AED')
+		expect(getFriendlyModelName('sensevoice-small.sherpa')).toContain('SenseVoiceSmall')
 	})
 })

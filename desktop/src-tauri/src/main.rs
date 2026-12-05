@@ -15,14 +15,17 @@ mod handoff;
 mod keepawake;
 mod logging;
 mod meeting_prompt;
+mod portable;
 mod recorder;
 mod recording_indicator;
 mod server;
 mod setup;
+mod sherpa;
 mod startup_cleanup;
 mod transcript;
 mod tray;
 mod updater;
+mod zh_convert;
 use tauri::Emitter;
 
 #[cfg(target_os = "macos")]
@@ -126,6 +129,8 @@ async fn main() -> Result<()> {
             cmd::config_file::write_config_atomically,
             cmd::config_file::save_app_config,
             cmd::config::get_config_path,
+            portable::is_portable_mode,
+            portable::select_recommended_model,
             cmd::skill::install_agent_skill,
             cmd::skill::get_agent_paths,
             tray::set_tray,
@@ -167,6 +172,7 @@ async fn main() -> Result<()> {
             cmd::app::show_log_path,
             cmd::app::show_temp_path,
             cmd::files::get_ffmpeg_path,
+            cmd::ytdlp::ytdlp_exists,
             cmd::ytdlp::download_audio,
             cmd::ytdlp::download_ytdlp,
             cmd::ytdlp::get_temp_path,
@@ -243,6 +249,7 @@ fn on_exit(app: &tauri::AppHandle) {
         if let Some(ref mut process) = guard.process {
             process.kill();
         }
+        guard.sherpa = None;
     };
     // Drop the handoff router so the iroh endpoint closes cleanly.
     let handoff = app.state::<tokio::sync::Mutex<Option<handoff::HandoffState>>>();

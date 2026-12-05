@@ -190,7 +190,9 @@ export function viewModel() {
 		if (!preference.modelPath) {
 			const files = (await listInstalledModels()).filter((model) => model.valid)
 			if (files.length > 0) {
-				preference.setModelPath(files[0].path)
+				const recommended = await invoke<string | null>('select_recommended_model').catch(() => null)
+				const matched = recommended ? files.find((model) => model.path === recommended) : null
+				preference.setModelPath(matched?.path ?? files[0].path)
 			}
 		}
 	}
@@ -216,13 +218,13 @@ export function viewModel() {
 		const vadPath = await join(modelsFolder, config.vadModelFilename)
 		if (await isModelFileUsable(vadPath)) return true
 
-		const confirmed = await ask('This transcription model requires Silero VAD. Download it before selecting the model?', {
-			title: 'Download required VAD model',
+		const confirmed = await ask(m.downloadRequiredVadQuestion(), {
+			title: m.downloadRequiredVadTitle(),
 			kind: 'info',
 		})
 		if (!confirmed) return false
 
-		progressToast.setMessage('Downloading Silero VAD model…')
+		progressToast.setMessage(m.downloadingVadShort())
 		progressToast.setOpen(true)
 		progressToast.setProgress(0)
 		try {

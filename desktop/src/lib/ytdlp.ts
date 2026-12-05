@@ -16,8 +16,12 @@ async function getBinaryPath() {
 }
 
 export async function exists() {
-	const binaryPath = await getBinaryPath()
-	return await fs.exists(binaryPath)
+	try {
+		return await invoke<boolean>('ytdlp_exists')
+	} catch {
+		const binaryPath = await getBinaryPath()
+		return await fs.exists(binaryPath)
+	}
 }
 
 export async function getLatestVersion(): Promise<string> {

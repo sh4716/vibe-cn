@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Check, ChevronRight, Download, FolderOpen, Pencil, X } from 'lucide-react'
+import { toast } from 'sonner'
+import * as config from '~/lib/config'
 import { m } from '~/paraglide/messages.js'
 import { ReactComponent as FolderIcon } from '~/icons/folder.svg'
 import { ReactComponent as LinkIcon } from '~/icons/link.svg'
@@ -66,6 +68,15 @@ interface ModelsSectionProps {
 export function ModelsSection({ vm, onOpenCatalog, focusDownload, onDownloadFocused }: ModelsSectionProps) {
 	const [editingPath, setEditingPath] = useState<string | null>(null)
 	const [editingName, setEditingName] = useState('')
+	const currentMirror = vm.preference.modelMirrorUrl || config.defaultModelMirrorUrl
+	const mirrorPreset: 'domestic' | 'official' | 'custom' =
+		currentMirror === config.defaultModelMirrorUrl
+			? 'domestic'
+			: currentMirror === config.officialHuggingFaceUrl
+				? 'official'
+				: 'custom'
+	const [mirrorMode, setMirrorMode] = useState<'domestic' | 'official' | 'custom'>(mirrorPreset)
+	const [customMirrorInput, setCustomMirrorInput] = useState(mirrorPreset === 'custom' ? currentMirror : '')
 	const currentModel = vm.models.find((model) => model.path === vm.preference.modelPath)
 	// On when the user chose the CPU, and also when a GPU failure moved this model there: the switch
 	// shows what will happen, and turning it off is the way back.
@@ -83,6 +94,38 @@ export function ModelsSection({ vm, onOpenCatalog, focusDownload, onDownloadFocu
 		downloadUrlInput.current?.focus({ preventScroll: true })
 		onDownloadFocused?.()
 	}, [focusDownload])
+
+	useEffect(() => {
+		setMirrorMode(mirrorPreset)
+		if (mirrorPreset === 'custom') setCustomMirrorInput(currentMirror)
+	}, [currentMirror, mirrorPreset])
+
+	async function handleMirrorPresetChange(next: string) {
+		if (next === 'domestic') {
+			setMirrorMode('domestic')
+			await vm.preference.setModelMirrorUrl(config.defaultModelMirrorUrl)
+			toast.success(m.modelMirrorSaved())
+		} else if (next === 'official') {
+			setMirrorMode('official')
+			await vm.preference.setModelMirrorUrl(config.officialHuggingFaceUrl)
+			toast.success(m.modelMirrorSaved())
+		} else {
+			setMirrorMode('custom')
+		}
+	}
+
+	async function saveCustomMirror() {
+		const trimmed = customMirrorInput.trim().replace(/\/+$/, '')
+		try {
+			const parsed = new URL(trimmed)
+			if (parsed.protocol !== 'https:') throw new Error('https required')
+		} catch {
+			toast.error(m.modelMirrorInvalidUrl())
+			return
+		}
+		await vm.preference.setModelMirrorUrl(trimmed)
+		toast.success(m.modelMirrorSaved())
+	}
 
 	const isRenaming = Boolean(currentModel && editingPath === currentModel.path)
 
@@ -230,6 +273,32 @@ export function ModelsSection({ vm, onOpenCatalog, focusDownload, onDownloadFocu
 			)}
 
 			<SettingsGroup title={m.settingsModelFiles()}>
+				<SettingsRow label={m.modelMirror()} description={m.modelMirrorInfo()}>
+					<Select value={mirrorMode} onValueChange={(value) => void handleMirrorPresetChange(value)}>
+						<SelectTrigger className={`w-56 ${rowControlClass}`}>
+							<SelectValue />
+						</SelectTrigger>
+						<SelectContent>
+							<SelectItem value="domestic">{m.modelMirrorDomestic()}</SelectItem>
+							<SelectItem value="official">{m.modelMirrorOfficial()}</SelectItem>
+							<SelectItem value="custom">{m.modelMirrorCustom()}</SelectItem>
+						</SelectContent>
+					</Select>
+				</SettingsRow>
+				{mirrorMode === 'custom' && (
+					<SettingsRow label={m.modelMirrorCustomLabel()}>
+						<Input
+							type="url"
+							dir="ltr"
+							value={customMirrorInput}
+							onChange={(event) => setCustomMirrorInput(event.target.value)}
+							placeholder={m.modelMirrorCustomPlaceholder()}
+							onKeyDown={(event) => (event.key === 'Enter' ? void saveCustomMirror() : null)}
+							className={`w-56 ${rowControlClass}`}
+						/>
+						<IconAction variant="outline" label={m.save()} icon={<Check className="h-4 w-4" />} onClick={() => void saveCustomMirror()} />
+					</SettingsRow>
+				)}
 				<SettingsRow label={m.downloadModel()}>
 					<Input
 						ref={downloadUrlInput}

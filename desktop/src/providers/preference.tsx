@@ -5,7 +5,7 @@ import * as config from '~/lib/config'
 import { DEFAULT_AUTO_EXPORT, type AutoExportSettings } from '~/lib/auto-export'
 import { CONFIG_KEYS } from '~/lib/config-keys'
 import { KEEP_AWAKE, startKeepAwake, stopKeepAwake } from '~/lib/keep-awake'
-import { usePersisted, writeConfigNow } from '~/lib/config-store'
+import { getResolvedStoreFilename, usePersisted, writeConfigNow } from '~/lib/config-store'
 import { TextFormat } from '~/components/format-select'
 import { ModifyState } from '~/lib/types'
 import { supportedLanguages } from '~/lib/i18n'
@@ -62,6 +62,10 @@ export interface Preference {
 	setModelMetadata: ModifyState<ModelMetadata | null>
 	modelDisplayNames: Record<string, string>
 	setModelDisplayNames: ModifyState<Record<string, string>>
+	modelMirrorUrl: string
+	setModelMirrorUrl: (value: string) => Promise<void>
+	forceSimplifiedChinese: boolean
+	setForceSimplifiedChinese: (value: boolean) => Promise<void>
 	skippedSetup: boolean
 	setSkippedSetup: ModifyState<boolean>
 	closeToTray: boolean
@@ -168,12 +172,12 @@ export interface ModelOptions {
 }
 
 const systemIsDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
-const defaultDisplayLanguage = 'en-US'
+const defaultDisplayLanguage = 'zh-CN'
 
 export const DEFAULT_MODEL_OPTIONS: ModelOptions = {
 	init_prompt: '',
 	verbose: false,
-	lang: 'en',
+	lang: 'zh',
 	n_threads: 4,
 	// Above 0 whisper samples instead of beam searching; 0 still falls back upward on a bad window.
 	temperature: 0,
@@ -207,6 +211,8 @@ export function PreferenceProvider({ children }: { children: ReactNode }) {
 	const [modelPath, setModelPath] = usePersisted<string | null>(CONFIG_KEYS.modelPath, null)
 	const [modelMetadata, setModelMetadata] = useState<ModelMetadata | null>(null)
 	const [modelDisplayNames, setModelDisplayNames] = usePersisted<Record<string, string>>(CONFIG_KEYS.modelDisplayNames, {})
+	const [modelMirrorUrl] = usePersisted<string>(CONFIG_KEYS.modelMirrorUrl, config.defaultModelMirrorUrl)
+	const [forceSimplifiedChinese] = usePersisted<boolean>(CONFIG_KEYS.forceSimplifiedChinese, true)
 	const [skippedSetup, setSkippedSetup] = usePersisted<boolean>(CONFIG_KEYS.skippedSetup, false)
 	// Opt-in: a tray icon nobody asked for is clutter, and quitting from the X is what people expect.
 	const [closeToTray, setCloseToTray] = usePersisted<boolean>(CONFIG_KEYS.closeToTray, false)
@@ -276,7 +282,7 @@ export function PreferenceProvider({ children }: { children: ReactNode }) {
 	const [meetingDetectionEnabled, setMeetingDetectionEnabled] = usePersisted<boolean>(CONFIG_KEYS.meetingDetectionEnabled, false)
 	const [autoTranscribeAfterRecording, setAutoTranscribeAfterRecording] = usePersisted<boolean>(CONFIG_KEYS.autoTranscribeAfterRecording, false)
 
-	const [analyticsEnabled, setAnalyticsEnabledLocal] = useState(true)
+	const [analyticsEnabled, setAnalyticsEnabledLocal] = useState(false)
 
 	/**
 	 * The background hold: idle only, never the display. It exists so the app stays
@@ -309,7 +315,7 @@ export function PreferenceProvider({ children }: { children: ReactNode }) {
 	}, [modelPath])
 
 	useEffect(() => {
-		load(config.storeFilename).then((store) => {
+		load(getResolvedStoreFilename()).then((store) => {
 			store.get<boolean>('analytics_enabled').then((val) => {
 				if (val !== null && val !== undefined) {
 					setAnalyticsEnabledLocal(val)
@@ -320,6 +326,12 @@ export function PreferenceProvider({ children }: { children: ReactNode }) {
 	const setAnalyticsEnabled = async (value: boolean) => {
 		setAnalyticsEnabledLocal(value)
 		await writeConfigNow(CONFIG_KEYS.analyticsEnabled, value)
+	}
+	const setModelMirrorUrl = async (value: string) => {
+		await writeConfigNow(CONFIG_KEYS.modelMirrorUrl, value.trim())
+	}
+	const setForceSimplifiedChinese = async (value: boolean) => {
+		await writeConfigNow(CONFIG_KEYS.forceSimplifiedChinese, value)
 	}
 
 	useEffect(() => {
@@ -367,7 +379,7 @@ export function PreferenceProvider({ children }: { children: ReactNode }) {
 
 	useEffect(() => {
 		if (!supportedLanguages[language]) {
-			setLanguage('en-US')
+			setLanguage('zh-CN')
 		}
 	}, [language, setLanguage])
 
@@ -423,6 +435,10 @@ export function PreferenceProvider({ children }: { children: ReactNode }) {
 		setModelMetadata,
 		modelDisplayNames,
 		setModelDisplayNames,
+		modelMirrorUrl,
+		setModelMirrorUrl,
+		forceSimplifiedChinese,
+		setForceSimplifiedChinese,
 		theme,
 		setTheme,
 		homeTab,

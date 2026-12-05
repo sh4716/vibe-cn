@@ -21,11 +21,10 @@ impl HandoffStatus {
     fn snapshot(app: &tauri::AppHandle, state: Option<&HandoffState>) -> Result<Self, CommandError> {
         let (invitation, devices) = devices::snapshot(app)?;
         let endpoint_id = state.map(HandoffState::endpoint_id);
+        let pairing_url = state.map(|s| handoff::format_pairing_url(s.lan_origin(), &s.endpoint_id(), &invitation));
         Ok(Self {
             enabled: state.is_some(),
-            pairing_url: endpoint_id
-                .as_ref()
-                .map(|id| handoff::format_pairing_url(&handoff::pwa_origin(), id, &invitation)),
+            pairing_url,
             pairing_id: state.map(|_| handoff::pairing_id(&invitation)),
             endpoint_id,
             devices,

@@ -5,7 +5,7 @@ use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use tauri::{AppHandle, Manager, Wry};
+use tauri::{AppHandle, Wry};
 use tauri_plugin_store::Store;
 use tracing_subscriber::{layer::SubscriberExt, EnvFilter, Layer, Registry};
 
@@ -69,7 +69,7 @@ pub fn remove_expired_logs(dir: &Path, today: NaiveDate) -> Vec<PathBuf> {
 /// Today's log file. The name carries the date, and the writer moves to a new file at midnight,
 /// so this is the file being written whenever it is asked.
 pub fn get_log_path(app: &AppHandle) -> Result<PathBuf> {
-    Ok(app.path().app_config_dir()?.join(log_file_name(Local::now().date_naive())))
+    Ok(crate::portable::config_dir(app)?.join(log_file_name(Local::now().date_naive())))
 }
 
 /// The newest log on disk: today's, or the last day that logged anything. For "show me the logs"
@@ -79,7 +79,7 @@ pub fn latest_log_path(app: &AppHandle) -> Result<PathBuf> {
     if today.exists() {
         return Ok(today);
     }
-    let dir = app.path().app_config_dir()?;
+    let dir = crate::portable::config_dir(app)?;
     Ok(newest_log_in(&dir).unwrap_or(today))
 }
 
@@ -151,7 +151,7 @@ pub fn setup_logging(app: &AppHandle, _store: Arc<Store<Wry>>) -> Result<()> {
     // Enable logs by default. TODO: remove?
     let rust_log = env::var("RUST_LOG").unwrap_or_else(|_| config::DEFAULT_LOG_DIRECTIVE.to_owned());
 
-    let dir = app.path().app_config_dir()?;
+    let dir = crate::portable::config_dir(app)?;
     let today = Local::now().date_naive();
     let log = DailyLog::open(&dir, today).context(format!("failed to open the log file in {}", dir.display()))?;
     tracing::subscriber::set_global_default(

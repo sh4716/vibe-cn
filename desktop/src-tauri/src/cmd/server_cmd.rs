@@ -166,7 +166,45 @@ pub async fn load_model(
     // Absent means "use the GPU": the setting is opt-in, and older callers do not send it.
     let no_gpu = no_gpu.unwrap_or(false);
     let server_state: State<'_, Mutex<ServerState>> = app_handle.state();
+
+    if crate::sherpa::is_sherpa_model_path(&model_path) {
+        let mut state_guard = server_state.lock().await;
+        // Reuse the cached sherpa session if the exact same manifest is already loaded.
+        if let Some(existing) = &state_guard.sherpa {
+            if existing.lock().is_ok_and(|session| session.model_path == model_path) {
+                return Ok(model_path);
+            }
+        }
+        // Release any running vibe-server sidecar to free RAM/VRAM before loading ONNX weights.
+        if let Some(mut process) = state_guard.process.take() {
+            process.kill();
+        }
+        state_guard.sherpa = None;
+        drop(state_guard);
+
+        let resource_dir = app_handle.path().resource_dir().ok();
+        let path_clone = model_path.clone();
+        let session = tokio::task::spawn_blocking(move || {
+            crate::sherpa::SherpaSession::load(&path_clone, resource_dir.as_deref(), None)
+        })
+        .await
+        .map_err(|e| CommandError {
+            code: "internal_error".to_string(),
+            message: format!("Failed to join sherpa model loader: {e}"),
+        })?
+        .map_err(|e| CommandError {
+            code: "invalid_request".to_string(),
+            message: format!("{e:#}"),
+        })?;
+
+        let mut state_guard = server_state.lock().await;
+        state_guard.sherpa = Some(std::sync::Arc::new(std::sync::Mutex::new(session)));
+        return Ok(model_path);
+    }
+
     let mut state_guard = server_state.lock().await;
+    // Switching back to a Whisper/GGUF model frees any cached sherpa-onnx weights.
+    state_guard.sherpa = None;
 
     let process_is_alive = state_guard
         .process
@@ -329,6 +367,9 @@ pub async fn get_gpu_devices(app_handle: tauri::AppHandle) -> CommandResult<Vec<
 
 #[tauri::command]
 pub async fn get_model_metadata(app_handle: tauri::AppHandle, model_path: String) -> CommandResult<crate::server::ModelMetadata> {
+    if crate::sherpa::is_sherpa_model_path(&model_path) {
+        return Ok(crate::sherpa::model_metadata(&model_path)?);
+    }
     let server_state: State<'_, Mutex<ServerState>> = app_handle.state();
     let mut state = server_state.lock().await;
     if state.process.as_mut().is_none_or(|process| !process.is_alive()) {

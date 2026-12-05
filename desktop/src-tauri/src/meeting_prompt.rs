@@ -138,7 +138,7 @@ pub struct MeetingPromptRuntime {
 }
 
 fn is_enabled(app: &tauri::AppHandle) -> bool {
-    app.store(STORE_FILENAME)
+    crate::cmd::config::get_store(app)
         .ok()
         .and_then(|store| store.get(ENABLED_KEY))
         .and_then(|value| value.as_bool())
@@ -146,7 +146,7 @@ fn is_enabled(app: &tauri::AppHandle) -> bool {
 }
 
 fn create_window(app: &tauri::AppHandle) -> Result<WebviewWindow, String> {
-    let window = WebviewWindowBuilder::new(app, WINDOW_LABEL, WebviewUrl::App("index.html?window=meeting-prompt".into()))
+    let mut builder = WebviewWindowBuilder::new(app, WINDOW_LABEL, WebviewUrl::App("index.html?window=meeting-prompt".into()))
         .inner_size(WIDTH, HEIGHT)
         .decorations(false)
         .resizable(false)
@@ -173,9 +173,13 @@ fn create_window(app: &tauri::AppHandle) -> Result<WebviewWindow, String> {
                     let _ = window.hide();
                 }
             }
-        })
-        .build()
-        .map_err(|error| error.to_string())?;
+        });
+    #[cfg(windows)]
+    if let Some(webview_dir) = crate::portable::webview_data_dir() {
+        let _ = std::fs::create_dir_all(&webview_dir);
+        builder = builder.data_directory(webview_dir);
+    }
+    let window = builder.build().map_err(|error| error.to_string())?;
 
     window
         .set_size(LogicalSize::new(WIDTH, HEIGHT))
@@ -363,7 +367,7 @@ pub fn get_meeting_detection_enabled(app: tauri::AppHandle) -> bool {
 
 #[tauri::command]
 pub fn set_meeting_detection_enabled(app: tauri::AppHandle, enabled: bool) -> Result<(), String> {
-    let store = app.store(STORE_FILENAME).map_err(|error| error.to_string())?;
+    let store = crate::cmd::config::get_store(&app).map_err(|error| error.to_string())?;
     store.set(ENABLED_KEY, serde_json::Value::Bool(enabled));
     crate::cmd::config::save_store(&app).map_err(|error| error.to_string())?;
     if enabled {

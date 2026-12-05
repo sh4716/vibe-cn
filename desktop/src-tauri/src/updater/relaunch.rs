@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 
 const MARKER_FILE: &str = "update-relaunch.json";
 /// A marker older than this was left by a restart that never happened; a later, ordinary launch
@@ -38,7 +38,7 @@ impl Marker {
 }
 
 fn marker_path(app: &AppHandle) -> Option<PathBuf> {
-    Some(app.path().app_config_dir().ok()?.join(MARKER_FILE))
+    Some(crate::portable::config_dir(app).ok()?.join(MARKER_FILE))
 }
 
 pub fn write(app: &AppHandle, marker: &Marker) -> std::io::Result<()> {

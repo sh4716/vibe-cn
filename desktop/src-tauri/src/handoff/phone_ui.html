@@ -1,0 +1,739 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+<title>Vibe 手机局域网转文字</title>
+<style>
+  :root {
+    --bg: #f5f7fb;
+    --card: #ffffff;
+    --text: #111827;
+    --muted: #6b7280;
+    --border: #e5e7eb;
+    --primary: #2563eb;
+    --primary-hover: #1d4ed8;
+    --ok: #16a34a;
+    --err: #dc2626;
+    --pill-bg: #eff6ff;
+    --pill-text: #1d4ed8;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --border: #334155;
+      --primary: #3b82f6;
+      --primary-hover: #2563eb;
+      --ok: #22c55e;
+      --err: #f87171;
+      --pill-bg: #1e3a8a;
+      --pill-text: #bfdbfe;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap {
+    max-width: 560px;
+    margin: 0 auto;
+    padding: 16px 14px 40px;
+  }
+  .header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 14px;
+  }
+  .brand {
+    font-size: 18px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+  }
+  .badge {
+    font-size: 12px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: var(--pill-bg);
+    color: var(--pill-text);
+    font-weight: 500;
+    white-space: nowrap;
+  }
+  .badge.ok { background: rgba(22,163,74,0.14); color: var(--ok); }
+  .badge.err { background: rgba(220,38,38,0.14); color: var(--err); }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 16px;
+    margin-bottom: 14px;
+    box-shadow: 0 1px 2px rgba(0,0,0,0.03);
+  }
+  .model-line {
+    font-size: 13px;
+    color: var(--muted);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .model-name {
+    color: var(--text);
+    font-weight: 600;
+    font-size: 14px;
+    word-break: break-all;
+  }
+  .dropzone {
+    display: block;
+    border: 1.5px dashed var(--border);
+    border-radius: 12px;
+    padding: 22px 14px;
+    text-align: center;
+    cursor: pointer;
+    transition: border-color .15s, background .15s;
+  }
+  .dropzone:active { border-color: var(--primary); background: rgba(37,99,235,0.04); }
+  .dropzone input { display: none; }
+  .drop-title { font-size: 15px; font-weight: 600; margin-bottom: 6px; }
+  .drop-sub { font-size: 12px; color: var(--muted); line-height: 1.5; }
+  .file-picked {
+    margin-top: 10px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: var(--pill-bg);
+    color: var(--pill-text);
+    font-size: 13px;
+    word-break: break-all;
+    display: none;
+  }
+  .row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-top: 14px;
+  }
+  label.field { font-size: 13px; color: var(--muted); }
+  select {
+    flex: 1;
+    max-width: 220px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--card);
+    color: var(--text);
+    font-size: 14px;
+  }
+  .btn {
+    width: 100%;
+    margin-top: 14px;
+    padding: 12px 16px;
+    border: none;
+    border-radius: 10px;
+    background: var(--primary);
+    color: #fff;
+    font-size: 15px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+  .btn-secondary {
+    background: transparent;
+    color: var(--text);
+    border: 1px solid var(--border);
+    padding: 9px 12px;
+    font-size: 13px;
+    margin-top: 0;
+  }
+  .btn-row {
+    display: flex;
+    gap: 8px;
+    margin-top: 12px;
+  }
+  .progress-wrap {
+    margin-top: 12px;
+    display: none;
+  }
+  .progress-text {
+    font-size: 13px;
+    color: var(--muted);
+    margin-bottom: 6px;
+    display: flex;
+    justify-content: space-between;
+  }
+  .bar {
+    height: 7px;
+    border-radius: 999px;
+    background: var(--border);
+    overflow: hidden;
+  }
+  .bar-fill {
+    height: 100%;
+    width: 0%;
+    background: var(--primary);
+    transition: width .2s ease;
+  }
+  .error-box {
+    margin-top: 12px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: rgba(220,38,38,0.1);
+    color: var(--err);
+    font-size: 13px;
+    line-height: 1.5;
+    display: none;
+    word-break: break-word;
+  }
+  .result-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 10px;
+  }
+  .result-title { font-size: 15px; font-weight: 600; }
+  .segments {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    max-height: 52vh;
+    overflow-y: auto;
+    font-size: 14px;
+    line-height: 1.65;
+  }
+  .seg {
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: var(--bg);
+  }
+  .seg-ts {
+    font-size: 11px;
+    color: var(--muted);
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    margin-right: 6px;
+  }
+  .seg-spk {
+    display: inline-block;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--pill-text);
+    background: var(--pill-bg);
+    padding: 1px 6px;
+    border-radius: 999px;
+    margin-right: 6px;
+  }
+  .tip {
+    font-size: 12px;
+    color: var(--muted);
+    line-height: 1.6;
+    text-align: center;
+    margin-top: 6px;
+  }
+  .wx-banner {
+    display: none;
+    margin-bottom: 12px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: rgba(245, 158, 11, 0.14);
+    color: #b45309;
+    font-size: 12px;
+    line-height: 1.5;
+  }
+  @media (prefers-color-scheme: dark) {
+    .wx-banner { color: #fcd34d; }
+  }
+  .toast {
+    position: fixed;
+    left: 50%;
+    bottom: 24px;
+    transform: translateX(-50%);
+    background: rgba(17,24,39,0.92);
+    color: #fff;
+    padding: 8px 16px;
+    border-radius: 999px;
+    font-size: 13px;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity .2s;
+  }
+  .toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="header">
+    <div class="brand">Vibe 手机局域网转文字</div>
+    <div id="statusBadge" class="badge">正在连接电脑…</div>
+  </div>
+
+  <div id="wxBanner" class="wx-banner">
+    检测到正在微信内打开：若无法选择系统通话录音或导出 TXT，请点击右上角「··· → 在默认浏览器中打开」。
+  </div>
+
+  <div class="card">
+    <div class="model-line">
+      <span>当前电脑离线引擎</span>
+      <span id="modelName" class="model-name">正在读取电脑模型…</span>
+    </div>
+  </div>
+
+  <div class="card">
+    <label class="dropzone" for="fileInput">
+      <input id="fileInput" type="file" accept="audio/*,video/*,.m4a,.mp3,.wav,.amr,.aac,.ogg,.flac,.mp4,.mov,.webm" />
+      <div class="drop-title">点击选择手机录音或音视频文件</div>
+      <div class="drop-sub">支持通话录音（.m4a / .amr）、语音备忘录、MP3 / WAV / MP4 等<br />全程走同一 Wi-Fi 局域网直传电脑，不消耗流量，不上传外网</div>
+    </label>
+    <div id="filePicked" class="file-picked"></div>
+
+    <div class="row">
+      <label class="field" for="langSelect">识别语言</label>
+      <select id="langSelect">
+        <option value="auto">自动检测（推荐）</option>
+        <option value="zh">中文（含方言）</option>
+        <option value="yue">粤语</option>
+        <option value="en">英语</option>
+        <option value="ja">日语</option>
+        <option value="ko">韩语</option>
+      </select>
+    </div>
+
+    <button id="sendBtn" class="btn" disabled>传到电脑离线转文字</button>
+
+    <div id="progressWrap" class="progress-wrap">
+      <div class="progress-text">
+        <span id="progressLabel">准备上传…</span>
+        <span id="progressPct">0%</span>
+      </div>
+      <div class="bar"><div id="progressFill" class="bar-fill"></div></div>
+    </div>
+
+    <div id="errorBox" class="error-box"></div>
+  </div>
+
+  <div id="resultCard" class="card" style="display:none;">
+    <div class="result-head">
+      <div class="result-title">转写结果</div>
+      <span id="resultMeta" style="font-size:12px;color:var(--muted);"></span>
+    </div>
+    <div id="segments" class="segments"></div>
+    <div class="btn-row">
+      <button id="copyTextBtn" class="btn btn-secondary">一键复制全文</button>
+      <button id="copyTsBtn" class="btn btn-secondary">复制带时间戳</button>
+      <button id="downloadTxtBtn" class="btn btn-secondary">导出 TXT</button>
+    </div>
+  </div>
+
+  <div class="tip">
+    提示：请保持手机与电脑在同一 Wi-Fi 下，且电脑端 Vibe 处于打开状态。<br />
+    转写结果会实时显示在本页，并自动保存到电脑端 Vibe 的「最近记录」。
+  </div>
+</div>
+<div id="toast" class="toast"></div>
+
+<script>
+(function () {
+  const STORAGE_KEY = 'vibe_lan_device_token_v1';
+  const LANG_NAMES = {
+    auto: '自动检测（推荐）',
+    zh: '中文（含方言）',
+    yue: '粤语',
+    en: '英语',
+    ja: '日语',
+    ko: '韩语',
+    fr: '法语',
+    de: '德语',
+    es: '西班牙语',
+    ru: '俄语'
+  };
+
+  const elBadge = document.getElementById('statusBadge');
+  const elModel = document.getElementById('modelName');
+  const elFile = document.getElementById('fileInput');
+  const elPicked = document.getElementById('filePicked');
+  const elLang = document.getElementById('langSelect');
+  const elSend = document.getElementById('sendBtn');
+  const elProgWrap = document.getElementById('progressWrap');
+  const elProgLabel = document.getElementById('progressLabel');
+  const elProgPct = document.getElementById('progressPct');
+  const elProgFill = document.getElementById('progressFill');
+  const elErr = document.getElementById('errorBox');
+  const elResCard = document.getElementById('resultCard');
+  const elResMeta = document.getElementById('resultMeta');
+  const elSegs = document.getElementById('segments');
+  const elToast = document.getElementById('toast');
+
+  let deviceToken = null;
+  let selectedFile = null;
+  let collectedSegments = [];
+  let busy = false;
+
+  function showToast(msg) {
+    elToast.textContent = msg;
+    elToast.classList.add('show');
+    setTimeout(() => elToast.classList.remove('show'), 1800);
+  }
+
+  function setStatus(text, kind) {
+    elBadge.textContent = text;
+    elBadge.className = 'badge' + (kind ? ' ' + kind : '');
+  }
+
+  function showError(msg) {
+    elErr.textContent = msg;
+    elErr.style.display = 'block';
+  }
+
+  function clearError() {
+    elErr.style.display = 'none';
+    elErr.textContent = '';
+  }
+
+  function setProgress(label, pct) {
+    elProgWrap.style.display = 'block';
+    elProgLabel.textContent = label;
+    const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+    elProgPct.textContent = clamped + '%';
+    elProgFill.style.width = clamped + '%';
+  }
+
+  function randomHex32() {
+    const bytes = new Uint8Array(16);
+    if (window.crypto && window.crypto.getRandomValues) {
+      window.crypto.getRandomValues(bytes);
+    } else {
+      for (let i = 0; i < 16; i++) bytes[i] = Math.floor(Math.random() * 256);
+    }
+    return Array.from(bytes).map(b => b.toString(16).padStart(2, '0')).join('');
+  }
+
+  function detectDeviceName() {
+    const ua = navigator.userAgent || '';
+    if (/iPhone/i.test(ua)) return 'iPhone 浏览器';
+    if (/iPad/i.test(ua)) return 'iPad 浏览器';
+    if (/HarmonyOS|OpenHarmony/i.test(ua)) return '鸿蒙手机浏览器';
+    if (/HUAWEI|HONOR/i.test(ua)) return '华为/荣耀手机';
+    if (/Xiaomi|MIUI|Redmi/i.test(ua)) return '小米手机';
+    if (/OPPO|OnePlus|vivo/i.test(ua)) return '安卓手机';
+    if (/Android/i.test(ua)) return 'Android 手机';
+    return '手机浏览器';
+  }
+
+  function formatTs(cs) {
+    const totalSec = Math.max(0, Math.floor((cs || 0) / 100));
+    const m = Math.floor(totalSec / 60);
+    const s = totalSec % 60;
+    return String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
+  }
+
+  function formatSize(bytes) {
+    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+    return (bytes / (1024 * 1024)).toFixed(2) + ' MB';
+  }
+
+  function updateSendState() {
+    elSend.disabled = !deviceToken || !selectedFile || busy;
+  }
+
+  function parseInvitationFromHash() {
+    const raw = (window.location.hash || '').replace(/^#/, '');
+    if (!raw) return null;
+    const idx = raw.lastIndexOf(':');
+    const token = idx >= 0 ? raw.slice(idx + 1) : raw;
+    return /^[0-9a-fA-F]{32}$/.test(token) ? token.toLowerCase() : null;
+  }
+
+  function getSavedToken() {
+    try { return localStorage.getItem(STORAGE_KEY); } catch (_) { return null; }
+  }
+  function setSavedToken(tok) {
+    try { localStorage.setItem(STORAGE_KEY, tok); } catch (_) {}
+  }
+  function clearSavedToken() {
+    try { localStorage.removeItem(STORAGE_KEY); } catch (_) {}
+  }
+
+  if (/MicroMessenger/i.test(navigator.userAgent || '')) {
+    const wx = document.getElementById('wxBanner');
+    if (wx) wx.style.display = 'block';
+  }
+
+  async function initPairing() {
+    clearError();
+    const invitation = parseInvitationFromHash();
+    const saved = getSavedToken();
+
+    if (invitation) {
+      setStatus('正在配对电脑…');
+      const newToken = (saved && /^[0-9a-f]{32}$/.test(saved) && saved !== invitation) ? saved : randomHex32();
+      try {
+        const resp = await fetch('/api/pair', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            invitation: invitation,
+            deviceToken: newToken,
+            deviceName: detectDeviceName()
+          })
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) {
+          // If the invitation was already consumed on refresh, try the saved device token instead.
+          if (saved && /^[0-9a-f]{32}$/.test(saved)) {
+            deviceToken = saved;
+            await loadCapabilities();
+            return;
+          }
+          throw new Error(data.message || '配对码已失效，请在电脑端重新扫描二维码');
+        }
+        deviceToken = newToken;
+        setSavedToken(newToken);
+        try { history.replaceState(null, '', window.location.pathname); } catch (_) {}
+        await loadCapabilities();
+        showToast('配对成功，已连接电脑');
+      } catch (e) {
+        setStatus('配对失败', 'err');
+        showError(e.message || String(e));
+      }
+      return;
+    }
+
+    if (saved && /^[0-9a-f]{32}$/.test(saved)) {
+      deviceToken = saved;
+      await loadCapabilities();
+    } else {
+      setStatus('请扫码配对', 'err');
+      elModel.textContent = '未配对';
+      showError('请用手机扫描电脑端 Vibe「设置 → 手机」中的二维码打开本页面。');
+    }
+  }
+
+  async function loadCapabilities() {
+    try {
+      const resp = await fetch('/api/capabilities', {
+        headers: { 'X-Vibe-Token': deviceToken }
+      });
+      if (resp.status === 401) {
+        deviceToken = null;
+        clearSavedToken();
+        setStatus('授权已失效', 'err');
+        elModel.textContent = '需重新扫码配对';
+        showError('此手机的访问权限已撤销或失效，请在电脑端 Vibe 重新扫描二维码。');
+        updateSendState();
+        return;
+      }
+      const caps = await resp.json();
+      setStatus('局域网已连接', 'ok');
+      elModel.textContent = caps.modelName || (caps.modelLoaded ? '默认模型已就绪' : '电脑尚未选择模型');
+
+      const langs = Array.isArray(caps.languages) ? caps.languages : [];
+      if (langs.length > 0) {
+        elLang.innerHTML = '';
+        if (caps.languageDetection !== false) {
+          const opt = document.createElement('option');
+          opt.value = 'auto';
+          opt.textContent = LANG_NAMES.auto;
+          elLang.appendChild(opt);
+        }
+        const preferred = ['zh', 'yue', 'en', 'ja', 'ko'];
+        const sorted = [
+          ...preferred.filter(c => langs.includes(c)),
+          ...langs.filter(c => !preferred.includes(c)).slice(0, 20)
+        ];
+        for (const code of sorted) {
+          const opt = document.createElement('option');
+          opt.value = code;
+          opt.textContent = LANG_NAMES[code] || code;
+          elLang.appendChild(opt);
+        }
+      }
+      updateSendState();
+    } catch (e) {
+      setStatus('连接失败', 'err');
+      showError('无法连接电脑端 Vibe，请确认手机与电脑在同一 Wi-Fi 且电脑端 Vibe 处于运行状态。');
+    }
+  }
+
+  elFile.addEventListener('change', () => {
+    const f = elFile.files && elFile.files[0];
+    selectedFile = f || null;
+    clearError();
+    if (selectedFile) {
+      elPicked.textContent = '已选择：' + selectedFile.name + '（' + formatSize(selectedFile.size) + '）';
+      elPicked.style.display = 'block';
+    } else {
+      elPicked.style.display = 'none';
+    }
+    updateSendState();
+  });
+
+  function speakerTag(seg) {
+    return (seg.speaker != null) ? ('说话人 ' + (seg.speaker + 1)) : '';
+  }
+
+  function appendSegment(seg) {
+    collectedSegments.push(seg);
+    elResCard.style.display = 'block';
+    const div = document.createElement('div');
+    div.className = 'seg';
+    const ts = document.createElement('span');
+    ts.className = 'seg-ts';
+    ts.textContent = '[' + formatTs(seg.start) + ']';
+    div.appendChild(ts);
+    if (seg.speaker != null) {
+      const spk = document.createElement('span');
+      spk.className = 'seg-spk';
+      spk.textContent = speakerTag(seg);
+      div.appendChild(spk);
+    }
+    div.appendChild(document.createTextNode(seg.text || ''));
+    elSegs.appendChild(div);
+    elSegs.scrollTop = elSegs.scrollHeight;
+  }
+
+  elSend.addEventListener('click', () => {
+    if (!selectedFile || !deviceToken || busy) return;
+    busy = true;
+    collectedSegments = [];
+    elSegs.innerHTML = '';
+    elResMeta.textContent = '';
+    elResCard.style.display = 'none';
+    clearError();
+    updateSendState();
+    setProgress('正在上传到电脑…', 2);
+
+    const qs = new URLSearchParams({
+      filename: selectedFile.name || 'recording.m4a',
+      lang: elLang.value || 'auto'
+    });
+
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', '/api/transcribe?' + qs.toString(), true);
+    xhr.setRequestHeader('X-Vibe-Token', deviceToken);
+    xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+
+    let parsedOffset = 0;
+    let buffer = '';
+
+    function consumeChunk(finalFlush) {
+      const text = xhr.responseText || '';
+      if (text.length > parsedOffset) {
+        buffer += text.slice(parsedOffset);
+        parsedOffset = text.length;
+      }
+      const lines = buffer.split('\n');
+      buffer = finalFlush ? '' : (lines.pop() || '');
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line) continue;
+        let ev;
+        try { ev = JSON.parse(line); } catch (_) { continue; }
+        if (ev.type === 'status') {
+          if (ev.phase === 'loading_model') setProgress('电脑正在加载离线模型…', 15);
+          else if (ev.phase === 'transcribing') setProgress('电脑正在离线转写…', 20);
+        } else if (ev.type === 'progress') {
+          const p = 20 + Math.round((ev.progress || 0) * 0.78);
+          setProgress('电脑正在离线转写…', p);
+        } else if (ev.type === 'segment') {
+          appendSegment(ev);
+        } else if (ev.type === 'done') {
+          setProgress('转写完成，已同步到电脑端 Vibe', 100);
+          elResCard.style.display = 'block';
+          const sec = ev.processingTimeSec != null ? ev.processingTimeSec : 0;
+          elResMeta.textContent = '耗时 ' + sec + ' 秒 · 共 ' + collectedSegments.length + ' 段';
+          if (collectedSegments.length === 0 && ev.text) {
+            appendSegment({ start: 0, stop: 0, text: ev.text });
+          }
+        } else if (ev.type === 'error') {
+          showError(ev.message || '转写失败');
+        }
+      }
+    }
+
+    xhr.upload.onprogress = (ev) => {
+      if (ev.lengthComputable && ev.total > 0) {
+        const pct = Math.min(12, Math.round((ev.loaded / ev.total) * 12));
+        setProgress('正在局域网上传（' + Math.round((ev.loaded / ev.total) * 100) + '%）…', pct);
+      }
+    };
+
+    xhr.onprogress = () => consumeChunk(false);
+
+    xhr.onload = () => {
+      consumeChunk(true);
+      if (xhr.status === 401) {
+        showError('手机授权已失效，请在电脑端重新扫码配对。');
+      } else if (xhr.status >= 400 && !elErr.textContent) {
+        showError('请求失败（HTTP ' + xhr.status + '）');
+      }
+      busy = false;
+      updateSendState();
+    };
+
+    xhr.onerror = () => {
+      showError('网络连接中断，请检查手机和电脑是否仍在同一 Wi-Fi 下。');
+      busy = false;
+      updateSendState();
+    };
+
+    xhr.send(selectedFile);
+  });
+
+  function copyString(text) {
+    if (!text) return;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(
+        () => showToast('已复制到剪贴板'),
+        () => fallbackCopy(text)
+      );
+    } else {
+      fallbackCopy(text);
+    }
+  }
+
+  function fallbackCopy(text) {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    try {
+      document.execCommand('copy');
+      showToast('已复制到剪贴板');
+    } catch (_) {
+      showToast('复制失败，请手动长按选择');
+    }
+    document.body.removeChild(ta);
+  }
+
+  document.getElementById('copyTextBtn').addEventListener('click', () => {
+    copyString(collectedSegments.map(s => (s.speaker != null ? (speakerTag(s) + '：') : '') + s.text).join('\n'));
+  });
+
+  document.getElementById('copyTsBtn').addEventListener('click', () => {
+    copyString(collectedSegments.map(s => '[' + formatTs(s.start) + '] ' + (s.speaker != null ? (speakerTag(s) + '：') : '') + s.text).join('\n'));
+  });
+
+  document.getElementById('downloadTxtBtn').addEventListener('click', () => {
+    const text = collectedSegments.map(s => '[' + formatTs(s.start) + '] ' + (s.speaker != null ? (speakerTag(s) + '：') : '') + s.text).join('\n');
+    const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = ((selectedFile && selectedFile.name) ? selectedFile.name.replace(/\.[^.]+$/, '') : 'vibe-transcript') + '.txt';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+  });
+
+  initPairing();
+})();
+</script>
+</body>
+</html>

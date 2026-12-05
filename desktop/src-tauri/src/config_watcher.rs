@@ -8,8 +8,7 @@ use serde_json::{Map, Value};
 use std::path::Path;
 use std::sync::mpsc;
 use std::time::Duration;
-use tauri::{AppHandle, Emitter, Manager};
-use tauri_plugin_store::StoreExt;
+use tauri::{AppHandle, Emitter};
 
 /// Event emitted after the store was refreshed from an external edit. The plugin's own
 /// `store://change` events are not emitted by `reload*()`, so the frontend needs this one.
@@ -41,7 +40,7 @@ fn reload_if_externally_changed(app: &AppHandle, path: &Path) -> Result<()> {
     let own = crate::cmd::config_file::is_own_last_write(&contents);
     let on_disk: Map<String, Value> = serde_json::from_slice(&contents)?;
 
-    let store = app.store(STORE_FILENAME).map_err(|e| eyre!("{:?}", e))?;
+    let store = crate::cmd::config::get_store(app)?;
     let in_memory: Map<String, Value> = store.entries().into_iter().collect();
     if !should_reload(own, &on_disk, &in_memory) {
         return Ok(());
@@ -58,14 +57,14 @@ fn reload_if_externally_changed(app: &AppHandle, path: &Path) -> Result<()> {
 
 /// Reload the store from disk unconditionally (used right after the app writes the file itself).
 pub fn sync_store_from_disk(app: &AppHandle) -> Result<()> {
-    let store = app.store(STORE_FILENAME).map_err(|e| eyre!("{:?}", e))?;
+    let store = crate::cmd::config::get_store(app)?;
     store.reload_ignore_defaults().map_err(|e| eyre!("{:?}", e))?;
     Ok(())
 }
 
 /// Start watching the config file. The returned watcher must be kept alive.
 pub fn start(app: &AppHandle) -> Result<ConfigWatcher> {
-    let config_dir = app.path().app_config_dir()?;
+    let config_dir = crate::portable::config_dir(app)?;
     let config_path = config_dir.join(STORE_FILENAME);
 
     let (tx, rx) = mpsc::channel::<notify::Result<Event>>();

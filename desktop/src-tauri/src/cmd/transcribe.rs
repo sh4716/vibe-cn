@@ -50,6 +50,8 @@ pub struct TranscribeOptions {
     pub diarize_model: Option<String>,
     pub stable_timestamps: Option<bool>,
     pub vad_model: Option<String>,
+    #[serde(default)]
+    pub force_simplified_chinese: Option<bool>,
 }
 
 pub(crate) const SERVER_DIED: &str = "vibe-server process died during transcription";
@@ -236,10 +238,25 @@ pub async fn transcribe(
     let abort = Arc::new(AtomicBool::new(false));
     let _abort_listener = AbortListener::register(&app_handle, transcription_id.clone(), abort.clone());
 
+    // Double insurance for Simplified Chinese:
+    // Layer 1: guide Whisper with a Simplified Chinese prompt for Chinese audio when no custom prompt is set.
+    // Layer 2: convert streamed segments/words from Traditional to Simplified Chinese in `run_attempt`.
+    let force_simplified = options
+        .force_simplified_chinese
+        .unwrap_or_else(|| crate::zh_convert::is_enabled_in_store(&app_handle));
+    let mut effective_options = options;
+    if force_simplified {
+        effective_options.init_prompt = crate::zh_convert::apply_simplified_prompt(
+            effective_options.lang.as_deref(),
+            effective_options.translate.unwrap_or(false),
+            effective_options.init_prompt.as_deref(),
+        );
+    }
+
     // Set once the model has been reloaded on the CPU: the path of that model.
     let mut retried: Option<Option<String>> = None;
     loop {
-        let failure = match run_attempt(&app_handle, &options, &server_state, &abort).await {
+        let failure = match run_attempt(&app_handle, &effective_options, force_simplified, &server_state, &abort).await {
             Ok(transcript) => {
                 if let Some(model) = retried.as_ref().filter(|_| !abort.load(Ordering::Relaxed)) {
                     emit_gpu_fallback_result(&app_handle, model, true, &transcription_id);
@@ -303,9 +320,26 @@ pub async fn transcribe(
 async fn run_attempt(
     app_handle: &tauri::AppHandle,
     options: &TranscribeOptions,
+    force_simplified: bool,
     server_state: &State<'_, Mutex<ServerState>>,
-    abort: &AtomicBool,
+    abort: &Arc<AtomicBool>,
 ) -> Result<Transcript, AttemptError> {
+    // Route directly to the native sherpa-onnx engine when a `.sherpa` model is loaded.
+    let sherpa_session = {
+        let state = server_state.lock().await;
+        state.sherpa.clone()
+    };
+    if let Some(session_arc) = sherpa_session {
+        return crate::sherpa::transcribe_for_app(app_handle, session_arc, options, force_simplified, abort.clone())
+            .await
+            .map_err(|e| {
+                AttemptError::alive(CommandError {
+                    code: "internal_error".to_string(),
+                    message: format!("{e:#}"),
+                })
+            });
+    }
+
     // Read per attempt: a CPU retry runs against a freshly spawned process on a new port.
     let (client, base_url) = {
         let state = server_state.lock().await;
@@ -347,10 +381,18 @@ async fn run_attempt(
                 ServerEvent::Segment {
                     start,
                     end,
-                    text,
+                    mut text,
                     speaker,
-                    words,
+                    mut words,
                 } => {
+                    if force_simplified && crate::zh_convert::should_convert_segment(options.lang.as_deref(), &text) {
+                        text = crate::zh_convert::to_simplified(&text);
+                        if let Some(ref mut segment_words) = words {
+                            for word in segment_words.iter_mut() {
+                                word.text = crate::zh_convert::to_simplified(&word.text);
+                            }
+                        }
+                    }
                     let segment = Segment::from_server(start, end, text, speaker, words);
                     app_handle.emit_to("main", "new_segment", segment.clone()).log_error();
                     segments.push(segment);

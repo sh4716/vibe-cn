@@ -51,7 +51,7 @@ fn right_aligned_x(monitor_x: f64, monitor_width: f64, scale: f64) -> i32 {
 }
 
 fn is_enabled(app: &tauri::AppHandle) -> bool {
-    app.store(STORE_FILENAME)
+    crate::cmd::config::get_store(app)
         .ok()
         .and_then(|store| store.get(ENABLED_KEY))
         .and_then(|value| value.as_bool())
@@ -66,7 +66,7 @@ fn main_window_is_in_front(app: &tauri::AppHandle) -> bool {
 }
 
 fn create_window(app: &tauri::AppHandle) -> Result<WebviewWindow, String> {
-    let window = WebviewWindowBuilder::new(
+    let mut builder = WebviewWindowBuilder::new(
         app,
         WINDOW_LABEL,
         WebviewUrl::App("index.html?window=recording-indicator".into()),
@@ -85,9 +85,13 @@ fn create_window(app: &tauri::AppHandle) -> Result<WebviewWindow, String> {
     .transparent(true)
     .shadow(false)
     .visible(false)
-    .on_navigation(crate::setup::navigation_guard(app))
-    .build()
-    .map_err(|error| error.to_string())?;
+    .on_navigation(crate::setup::navigation_guard(app));
+    #[cfg(windows)]
+    if let Some(webview_dir) = crate::portable::webview_data_dir() {
+        let _ = std::fs::create_dir_all(&webview_dir);
+        builder = builder.data_directory(webview_dir);
+    }
+    let window = builder.build().map_err(|error| error.to_string())?;
 
     window
         .set_size(LogicalSize::new(WIDTH, HEIGHT))

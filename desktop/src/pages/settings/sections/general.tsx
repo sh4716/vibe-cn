@@ -1,7 +1,7 @@
 import { disable, enable, isEnabled } from '@tauri-apps/plugin-autostart'
 import { openUrl } from '@tauri-apps/plugin-opener'
 import { Moon, Sun } from 'lucide-react'
-import { useContext, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { m } from '~/paraglide/messages.js'
 import { ReactComponent as DiscordIcon } from '~/icons/discord.svg'
@@ -11,7 +11,6 @@ import { ReactComponent as LinkIcon } from '~/icons/link.svg'
 import * as config from '~/lib/config'
 import { DisplayLanguageInput } from '~/components/display-language-input'
 import { Switch } from '~/components/ui/switch'
-import { UpdaterContext } from '~/providers/updater'
 import { SettingsGroup, SettingsRow, type SettingsViewModel } from './shared'
 
 /**
@@ -65,7 +64,6 @@ function LaunchAtStartupSwitch() {
 export function GeneralSection({ vm }: { vm: SettingsViewModel }) {
 	const themeLabels = { light: m.light, dark: m.dark } as const
 	const themeIcons = { light: Sun, dark: Moon } as const
-	const { channel, setChannel, autoUpdate, setAutoUpdate } = useContext(UpdaterContext)
 
 	return (
 		<div className="space-y-5">
@@ -109,11 +107,8 @@ export function GeneralSection({ vm }: { vm: SettingsViewModel }) {
 				<SettingsRow label={m.preventSleep()} description={m.generalAwakeInfo()}>
 					<Switch checked={vm.preference.preventSleep} onCheckedChange={vm.preference.setPreventSleep} />
 				</SettingsRow>
-				<SettingsRow label={m.autoUpdate()} description={m.autoUpdateInfo()}>
-					<Switch checked={autoUpdate} onCheckedChange={(on) => void setAutoUpdate(on)} />
-				</SettingsRow>
-				<SettingsRow label={m.betaUpdates()} description={m.betaUpdatesInfo()}>
-					<Switch checked={channel === 'beta'} onCheckedChange={(on) => void setChannel(on ? 'beta' : 'stable')} />
+				<SettingsRow label={m.portableUpdateDisabled()} description={m.portableUpdateDisabledInfo()}>
+					<span className="rounded-md bg-muted px-2.5 py-1 text-xs text-muted-foreground">{m.off()}</span>
 				</SettingsRow>
 			</SettingsGroup>
 

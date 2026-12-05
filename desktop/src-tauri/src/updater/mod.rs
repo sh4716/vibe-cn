@@ -114,9 +114,13 @@ impl Default for Updater {
     }
 }
 
+/// Upstream auto-updates are disabled in the Chinese Portable Edition so an official installer
+/// can never overwrite the localized build or bundled models.
+const UPDATER_DISABLED_IN_CN_PORTABLE: bool = true;
+
 /// Checking on a schedule only makes sense for an installed release build.
 fn scheduled() -> bool {
-    !cfg!(debug_assertions) && !cfg!(feature = "e2e")
+    !UPDATER_DISABLED_IN_CN_PORTABLE && !cfg!(debug_assertions) && !cfg!(feature = "e2e")
 }
 
 fn snapshot(app: &AppHandle, inner: &Inner) -> Snapshot {
@@ -181,6 +185,10 @@ async fn set<T>(app: &AppHandle, change: impl FnOnce(&mut Inner) -> T) -> T {
 /// Called once at startup, before the main window exists. Reads what the previous copy left
 /// behind. True when this launch is the restart of an update, which comes back in front.
 pub fn begin(app: &AppHandle) -> bool {
+    if UPDATER_DISABLED_IN_CN_PORTABLE {
+        let _ = app;
+        return false;
+    }
     let updater = app.state::<Updater>();
     let current = app.package_info().version.to_string();
     let marker = relaunch::take(app);
@@ -495,6 +503,9 @@ pub async fn update_state(app: AppHandle, updater: State<'_, Updater>) -> Result
 /// Check right now, whatever the schedule says. Also how a changed setting takes effect.
 #[tauri::command]
 pub async fn update_check_now(app: AppHandle) -> Result<Snapshot, String> {
+    if UPDATER_DISABLED_IN_CN_PORTABLE {
+        return Ok(publish(&app).await);
+    }
     check(&app).await;
     Ok(publish(&app).await)
 }
@@ -503,6 +514,10 @@ pub async fn update_check_now(app: AppHandle) -> Result<Snapshot, String> {
 /// they clicked (`dot`, `banner`, `settings`, `notice`, `menu`), for telemetry only.
 #[tauri::command]
 pub async fn update_install_now(app: AppHandle, updater: State<'_, Updater>, source: Option<String>) -> Result<(), String> {
+    if UPDATER_DISABLED_IN_CN_PORTABLE {
+        let _ = (app, updater, source);
+        return Err("当前为简体中文便携整合版，已禁用官方自动更新，以防止覆盖汉化界面与预置模型。".to_string());
+    }
     let (to, staged) = set(&app, |inner| {
         inner.interactive = true;
         (

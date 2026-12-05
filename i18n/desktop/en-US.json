@@ -805,5 +805,21 @@
 	"rosettaNoticeTitle": "Vibe is running in Intel mode on an Apple silicon Mac",
 	"rosettaNoticeBody": "The Apple silicon build is much faster.",
 	"rosettaNoticeDownload": "Download",
-	"close": "Close"
+	"close": "Close",
+	"modelMirror": "Model download mirror",
+	"modelMirrorInfo": "Prefer this mirror when downloading HuggingFace models, with automatic fallback to the original URL and SHA-256 verification.",
+	"modelMirrorDomestic": "Domestic Mirror (hf-mirror.com)",
+	"modelMirrorOfficial": "HuggingFace Official",
+	"modelMirrorCustom": "Custom Mirror URL",
+	"modelMirrorCustomLabel": "Custom mirror URL",
+	"modelMirrorCustomPlaceholder": "https://hf-mirror.com",
+	"modelMirrorInvalidUrl": "Please enter a valid https:// mirror URL",
+	"modelMirrorSaved": "Model download mirror updated",
+	"portableUpdateDisabled": "Upstream auto-update disabled",
+	"portableUpdateDisabledInfo": "This Chinese Portable Edition disables official auto-updates so updates cannot overwrite the Simplified Chinese localization or bundled models.",
+	"forceSimplifiedChinese": "Force Simplified Chinese output",
+	"forceSimplifiedChineseInfo": "Automatically guides Chinese transcription and converts Traditional Chinese characters to Simplified Chinese across the preview and all exported formats.",
+	"downloadRequiredVadTitle": "Download required VAD model",
+	"downloadRequiredVadQuestion": "This transcription model requires Silero VAD. Download it before selecting the model?",
+	"downloadingVadShort": "Downloading Silero VAD model…"
 }

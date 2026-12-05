@@ -16,9 +16,14 @@ export const bundledHelperModel = (id: 'vad' | 'diarize'): HelperModel => helper
 /** The published catalog, or `null` on any failure; the caller keeps showing the bundled copy. */
 export async function fetchCatalog(): Promise<ModelCatalog | null> {
 	try {
-		const response = await fetch(modelCatalogURL, { method: 'GET', signal: AbortSignal.timeout(10_000) })
+		const response = await fetch(modelCatalogURL, { method: 'GET', signal: AbortSignal.timeout(3_500) })
 		if (!response.ok) return null
-		return normalizeCatalog(await response.json())
+		const live = normalizeCatalog(await response.json())
+		if (!live) return null
+		// Keep bundled-only models (such as Whisper Small in the Chinese Portable Edition) recognized.
+		const liveIds = new Set(live.models.map((entry) => entry.id.toLowerCase()))
+		const extraBundled = bundledCatalog.models.filter((entry) => !liveIds.has(entry.id.toLowerCase()))
+		return extraBundled.length > 0 ? { ...live, models: [...live.models, ...extraBundled] } : live
 	} catch (error) {
 		console.warn('[models] using the bundled catalog:', error)
 		return null

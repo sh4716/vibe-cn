@@ -805,5 +805,21 @@
 	"rosettaNoticeTitle": "Vibe 正在 Apple silicon Mac 上以 Intel 模式執行",
 	"rosettaNoticeBody": "Apple silicon 版本快得多。",
 	"rosettaNoticeDownload": "下載",
-	"close": "關閉"
+	"close": "關閉",
+	"modelMirror": "模型下載鏡像源",
+	"modelMirrorInfo": "下載 HuggingFace 模型時優先使用所選鏡像，失敗時自動回退官方來源，並全程進行 SHA-256 完整性校驗。",
+	"modelMirrorDomestic": "國內鏡像（hf-mirror.com，推薦）",
+	"modelMirrorOfficial": "HuggingFace 官方源（直連）",
+	"modelMirrorCustom": "自訂鏡像網址",
+	"modelMirrorCustomLabel": "自訂鏡像域名",
+	"modelMirrorCustomPlaceholder": "https://hf-mirror.com",
+	"modelMirrorInvalidUrl": "請輸入以 https:// 開頭的有效鏡像網址",
+	"modelMirrorSaved": "模型下載鏡像源已儲存",
+	"portableUpdateDisabled": "已停用官方自動更新",
+	"portableUpdateDisabledInfo": "目前為中文便攜整合版，已停用官方自動更新，避免更新覆蓋漢化介面與預置離線模型。",
+	"forceSimplifiedChinese": "強制輸出簡體中文",
+	"forceSimplifiedChineseInfo": "中文轉錄時自動注入簡體提示詞並將輸出結果執行繁轉簡後處理，確保預覽與所有匯出格式均為簡體中文。",
+	"downloadRequiredVadTitle": "需要下載 VAD 輔助模型",
+	"downloadRequiredVadQuestion": "此轉錄模型需要配合 Silero VAD 模型執行。是否立即下載後再選用？",
+	"downloadingVadShort": "正在下載 Silero VAD 模型…"
 }

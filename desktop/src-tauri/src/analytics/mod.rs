@@ -5,9 +5,6 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 use tauri::{App, AppHandle, Manager};
-use tauri_plugin_store::StoreExt;
-
-use crate::config::STORE_FILENAME;
 
 pub const APTABASE_APP_KEY: &str = match option_env!("APTABASE_APP_KEY") {
     Some(v) => v,
@@ -109,11 +106,12 @@ fn is_analytics_enabled(app_handle: &AppHandle) -> bool {
     if env_opted_out(|key| std::env::var(key).ok()) {
         return false;
     }
-    let Ok(store) = app_handle.store(STORE_FILENAME) else {
+    let Ok(store) = crate::cmd::config::get_store(app_handle) else {
         return false;
     };
     match store.get("analytics_enabled") {
-        None => true,
+        // Default off in the Chinese Portable Edition for privacy and offline friendliness.
+        None => false,
         Some(value) => value.as_bool().unwrap_or(false),
     }
 }
@@ -153,7 +151,7 @@ fn install_id(app_handle: &AppHandle) -> Option<String> {
     if let Some(id) = INSTALL_ID.get() {
         return Some(id.clone());
     }
-    let store = app_handle.store(STORE_FILENAME).ok()?;
+    let store = crate::cmd::config::get_store(app_handle).ok()?;
     let existing = store
         .get(INSTALL_ID_KEY)
         .and_then(|value: serde_json::Value| value.as_str().map(str::to_string))

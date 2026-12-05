@@ -15,7 +15,7 @@ import { lsFiles } from './fs'
 import { isDownloadInterrupted } from './server-errors'
 import { NamedPath } from './types'
 
-export const MODEL_EXTENSIONS = ['bin', 'gguf'] as const
+export const MODEL_EXTENSIONS = ['bin', 'gguf', 'sherpa'] as const
 export type ModelExtension = (typeof MODEL_EXTENSIONS)[number]
 
 const MODEL_EXTENSION_PATTERN = new RegExp(`\\.(${MODEL_EXTENSIONS.join('|')})$`, 'i')
@@ -47,6 +47,9 @@ export async function getFilenameFromUrl(url: string) {
 }
 
 export function getFriendlyModelName(filename: string) {
+	const lower = filename.toLowerCase()
+	if (lower === 'firered-asr2-aed-zh.sherpa') return 'FireRedASR2-AED（2026 · 中文与20+方言 · 自动标点）'
+	if (lower === 'sensevoice-small.sherpa') return 'SenseVoiceSmall（极速 · 中/粤/英/日/韩）'
 	const name = filename.replace(MODEL_EXTENSION_PATTERN, '').replace(/^ggml[-_]?/, '')
 	if (!name || name === 'model') return 'Custom model'
 	return name.replace(/[-_]+/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase())

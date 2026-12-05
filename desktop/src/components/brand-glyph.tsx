@@ -28,7 +28,7 @@ export function ModelGlyph({ name, className }: { name: string; className?: stri
 	if (/parakeet|nemotron|canary|nvidia|nemo/.test(file)) {
 		return <BrandGlyph path={siNvidia.path} title={siNvidia.title} className={className} />
 	}
-	if (/silero|vad/.test(file)) {
+	if (/silero|vad|firered|sensevoice|sherpa/.test(file)) {
 		return <AudioLines className={cn('h-3.5 w-3.5 shrink-0', className)} strokeWidth={1.75} />
 	}
 	// Anything the user brought themselves.

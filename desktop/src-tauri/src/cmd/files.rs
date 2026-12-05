@@ -2,7 +2,7 @@ use crate::error::CommandResult;
 use eyre::{ContextCompat, Result};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 
 #[tauri::command]
 pub async fn glob_files(folder: String, patterns: Vec<String>, recursive: bool) -> Vec<String> {
@@ -97,11 +97,7 @@ pub fn get_argv() -> Vec<String> {
 
 #[tauri::command]
 pub fn get_default_projects_path(app_handle: AppHandle) -> CommandResult<String> {
-    let path = app_handle
-        .path()
-        .document_dir()
-        .map_err(|e| eyre::eyre!("{e:?}"))?
-        .join(crate::config::DOCUMENTS_SUBFOLDER);
+    let path = crate::portable::default_projects_dir(&app_handle)?;
     Ok(path.to_string_lossy().to_string())
 }
 

@@ -5,22 +5,21 @@
 //! which calls the `handoff_start` command.
 
 pub mod devices;
+pub mod lan;
 pub mod protocol;
+#[allow(dead_code)]
 mod transcribe;
+#[allow(dead_code)]
 mod transfer;
 
 use std::path::PathBuf;
 
 use eyre::{Context, Result};
-use iroh::endpoint::presets;
-use iroh::protocol::Router;
-use iroh::{Endpoint, SecretKey};
 use sha2::{Digest, Sha256};
 use tauri::{Emitter, Manager};
 
 use crate::error::LogError;
-use protocol::{HandoffActivity, ALPN};
-use transfer::HandoffHandler;
+use protocol::HandoffActivity;
 
 /// Whether the user turned handoff on. Namespaced like the other feature keys in
 /// `lib/config-keys.ts` (`model.path`, `transcription.saveTranscripts`).
@@ -41,31 +40,33 @@ pub const DEFAULT_PWA_ORIGIN: &str = match option_env!("VIBE_PWA_ORIGIN") {
     None => "https://thewh1teagle.github.io/vibe/phone",
 };
 
-/// A running handoff endpoint. Dropping this aborts the accept loop; prefer
-/// [`HandoffState::shutdown`] for a clean close.
+/// A running local LAN handoff server. Dropping this stops the listener; prefer
+/// [`HandoffState::shutdown`] for an explicit close.
 pub struct HandoffState {
-    router: Router,
+    lan_server: lan::LanHandoffServer,
     endpoint_id: String,
     authorization_changes: tokio::sync::watch::Sender<()>,
 }
 
 impl HandoffState {
-    /// 64 lowercase hex chars identifying this desktop on the iroh network.
+    /// Identifier embedded in the pairing URL (`"lan"` for local Wi-Fi direct mode).
     pub fn endpoint_id(&self) -> String {
         self.endpoint_id.clone()
     }
 
-    /// Wake active requests so revoked credentials stop being usable immediately.
+    /// Local HTTP origin (`http://<lan_ip>:<port>`) served directly by Vibe.
+    pub fn lan_origin(&self) -> &str {
+        &self.lan_server.origin
+    }
+
+    /// Wake active listeners when credentials change.
     pub fn authorization_changed(&self) {
         self.authorization_changes.send_replace(());
     }
 
     pub async fn shutdown(self) {
-        if let Err(error) = self.router.shutdown().await {
-            tracing::warn!("handoff router shutdown failed: {:?}", error);
-        } else {
-            tracing::debug!("handoff router shut down");
-        }
+        self.lan_server.shutdown();
+        tracing::debug!("local LAN handoff server shut down");
     }
 }
 
@@ -79,7 +80,8 @@ pub(crate) fn format_pairing_url(pwa_origin: &str, endpoint_id: &str, token: &st
     format!("{}/#{}:{}", pwa_origin.trim_end_matches('/'), endpoint_id, token)
 }
 
-/// The origin the pairing QR should point at.
+/// Legacy origin helper retained for compatibility; LAN mode uses `HandoffState::lan_origin()`.
+#[allow(dead_code)]
 pub fn pwa_origin() -> String {
     std::env::var("VIBE_PWA_ORIGIN")
         .ok()
@@ -88,11 +90,7 @@ pub fn pwa_origin() -> String {
 }
 
 fn handoff_dir(app_handle: &tauri::AppHandle) -> Result<PathBuf> {
-    let dir = app_handle
-        .path()
-        .app_data_dir()
-        .context("failed to resolve app data dir")?
-        .join("handoff");
+    let dir = crate::portable::local_data_dir(app_handle)?.join("handoff");
     std::fs::create_dir_all(&dir).with_context(|| format!("failed to create {}", dir.display()))?;
     Ok(dir)
 }
@@ -105,27 +103,9 @@ fn restrict_permissions(path: &std::path::Path) -> Result<()> {
 }
 
 #[cfg(not(unix))]
+#[allow(dead_code)]
 fn restrict_permissions(_path: &std::path::Path) -> Result<()> {
     Ok(())
-}
-
-/// Load the persisted iroh identity, generating it on first use so pairing QR
-/// codes keep working across restarts.
-fn load_or_create_secret_key(app_handle: &tauri::AppHandle) -> Result<SecretKey> {
-    let path = handoff_dir(app_handle)?.join("endpoint.key");
-    if path.exists() {
-        let bytes = std::fs::read(&path).with_context(|| format!("failed to read {}", path.display()))?;
-        if bytes.len() == 32 {
-            let mut key = [0u8; 32];
-            key.copy_from_slice(&bytes);
-            return Ok(SecretKey::from_bytes(&key));
-        }
-        tracing::warn!("handoff secret key at {} is malformed, regenerating", path.display());
-    }
-    let secret_key = SecretKey::generate();
-    std::fs::write(&path, secret_key.to_bytes()).with_context(|| format!("failed to write {}", path.display()))?;
-    restrict_permissions(&path).log_error();
-    Ok(secret_key)
 }
 
 fn generate_token() -> String {
@@ -140,9 +120,7 @@ fn generate_token() -> String {
 /// did not come back with it, the phone would keep believing it is paired and dial
 /// an endpoint that no longer exists.
 pub fn set_enabled(app_handle: &tauri::AppHandle, enabled: bool) {
-    use tauri_plugin_store::StoreExt;
-
-    match app_handle.store(crate::config::STORE_FILENAME) {
+    match crate::cmd::config::get_store(app_handle) {
         Ok(store) => store.set(CONFIG_KEY_HANDOFF_ENABLED, serde_json::Value::Bool(enabled)),
         Err(error) => tracing::warn!("handoff could not persist the enabled flag: {:?}", error),
     }
@@ -151,40 +129,23 @@ pub fn set_enabled(app_handle: &tauri::AppHandle, enabled: bool) {
 /// Whether handoff was on when the app last closed. Defaults to off: this opens a
 /// network listener, so only a user who explicitly turned it on gets it back.
 pub fn is_enabled(app_handle: &tauri::AppHandle) -> bool {
-    use tauri_plugin_store::StoreExt;
-
-    app_handle
-        .store(crate::config::STORE_FILENAME)
+    crate::cmd::config::get_store(app_handle)
         .ok()
         .and_then(|store| store.get(CONFIG_KEY_HANDOFF_ENABLED))
         .and_then(|value| value.as_bool())
         .unwrap_or(false)
 }
 
-/// Bind the iroh endpoint and start accepting handoff connections.
+/// Start the local LAN HTTP server for phone handoff (no overseas relays or GitHub Pages needed).
 pub async fn spawn(app_handle: tauri::AppHandle) -> Result<HandoffState> {
-    let secret_key = load_or_create_secret_key(&app_handle)?;
     devices::invitation(&app_handle)?;
+    let lan_server = lan::LanHandoffServer::start(app_handle).await?;
+    let endpoint_id = "lan".to_string();
+    tracing::info!("local LAN handoff ready: {}", lan_server.origin);
 
-    let endpoint = Endpoint::builder(presets::N0)
-        .secret_key(secret_key)
-        .alpns(vec![ALPN.to_vec()])
-        .bind()
-        .await
-        .map_err(|error| eyre::eyre!("failed to bind handoff endpoint: {error}"))?;
-
-    let endpoint_id = endpoint.id().to_string();
-    tracing::info!("handoff endpoint bound: {}", endpoint_id);
-
-    let (authorization_changes, authorization_receiver) = tokio::sync::watch::channel(());
-    let handler = HandoffHandler {
-        app_handle,
-        authorization_changes: authorization_receiver,
-    };
-    let router = Router::builder(endpoint).accept(ALPN, handler).spawn();
-
+    let (authorization_changes, _authorization_receiver) = tokio::sync::watch::channel(());
     Ok(HandoffState {
-        router,
+        lan_server,
         endpoint_id,
         authorization_changes,
     })

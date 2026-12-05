@@ -165,6 +165,76 @@ impl HandoffHandler {
         self.emit_activity("transcribing", None);
 
         let server_state = self.app_handle.state::<tokio::sync::Mutex<crate::setup::ServerState>>();
+        let sherpa_session = {
+            let state = server_state.lock().await;
+            state.sherpa.clone()
+        };
+        if let Some(session_arc) = sherpa_session {
+            let force_simplified = crate::zh_convert::is_enabled_in_store(&self.app_handle);
+            let options = crate::cmd::TranscribeOptions {
+                path: audio_path.to_string_lossy().to_string(),
+                lang: header.lang.clone(),
+                verbose: None,
+                n_threads: None,
+                init_prompt: None,
+                temperature: None,
+                translate: None,
+                max_text_ctx: None,
+                word_timestamps: None,
+                max_sentence_len: None,
+                sampling_strategy: None,
+                best_of: None,
+                beam_size: None,
+                diarize_model: None,
+                stable_timestamps: None,
+                vad_model: None,
+                force_simplified_chinese: Some(force_simplified),
+            };
+            let abort = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let transcript =
+                crate::sherpa::transcribe_for_app(&self.app_handle, session_arc, &options, force_simplified, abort)
+                    .await
+                    .map_err(|error| TransferError::new("internal_error", format!("{error:#}")))?;
+
+            for segment in &transcript.segments {
+                write_event(
+                    send,
+                    &HandoffEvent::Segment {
+                        start: segment.start,
+                        stop: segment.stop,
+                        text: segment.text.clone(),
+                        speaker: segment.speaker,
+                    },
+                )
+                .await?;
+            }
+            let text = transcript
+                .segments
+                .iter()
+                .map(|s| s.text.as_str())
+                .collect::<Vec<_>>()
+                .join("\n");
+            let processing_time_sec = transcript.processing_time_sec;
+            stats.transcribe_sec = Some(processing_time_sec);
+            stats.completion = Some(protocol::HandoffCompletion {
+                name: PHONE_TRANSCRIPT_NAME.to_string(),
+                saved_path: saved_path.clone(),
+                segments: transcript.segments,
+                language: header.lang.clone(),
+                model_path: Some(settings.path.clone()),
+            });
+            write_event(
+                send,
+                &HandoffEvent::Done {
+                    text,
+                    processing_time_sec,
+                    saved_path: Some(saved_path),
+                },
+            )
+            .await?;
+            return Ok(());
+        }
+
         let (client, base_url) = {
             let state = server_state.lock().await;
             let process = state
@@ -181,12 +251,19 @@ impl HandoffHandler {
             .map_err(|error| TransferError::new("invalid_request", format!("{error:#}")))?;
         let vad_model = required_vad_model(metadata.capabilities.requires_vad, &models_folder)?;
 
+        let force_simplified = crate::zh_convert::is_enabled_in_store(&self.app_handle);
+        let init_prompt = if force_simplified {
+            crate::zh_convert::apply_simplified_prompt(header.lang.as_deref(), header.translate.unwrap_or(false), None)
+        } else {
+            None
+        };
+
         let options = crate::cmd::TranscribeOptions {
             path: audio_path.to_string_lossy().to_string(),
             lang: header.lang.clone(),
             verbose: None,
             n_threads: None,
-            init_prompt: None,
+            init_prompt,
             temperature: None,
             // Passed straight through; whether it is meaningful is the phone's
             // call, made against the `translation` flag we reported.
@@ -200,6 +277,7 @@ impl HandoffHandler {
             diarize_model: None,
             stable_timestamps: None,
             vad_model,
+            force_simplified_chinese: Some(force_simplified),
         };
 
         let start = std::time::Instant::now();
@@ -224,10 +302,18 @@ impl HandoffHandler {
                 Ok(ServerEvent::Segment {
                     start,
                     end,
-                    text,
+                    mut text,
                     speaker,
-                    words,
+                    mut words,
                 }) => {
+                    if force_simplified && crate::zh_convert::should_convert_segment(header.lang.as_deref(), &text) {
+                        text = crate::zh_convert::to_simplified(&text);
+                        if let Some(ref mut segment_words) = words {
+                            for word in segment_words.iter_mut() {
+                                word.text = crate::zh_convert::to_simplified(&word.text);
+                            }
+                        }
+                    }
                     // Server reports seconds as f64; the wire format wants centiseconds.
                     // The words stay on this side: the saved transcript keeps them, the
                     // phone's segment event does not carry them.
@@ -244,7 +330,10 @@ impl HandoffHandler {
                     )
                     .await?;
                 }
-                Ok(ServerEvent::Result { text }) => {
+                Ok(ServerEvent::Result { mut text }) => {
+                    if force_simplified && crate::zh_convert::should_convert_segment(header.lang.as_deref(), &text) {
+                        text = crate::zh_convert::to_simplified(&text);
+                    }
                     full_text = Some(text);
                 }
                 Ok(ServerEvent::Error { code, message }) => {
@@ -342,9 +431,9 @@ fn safe_model_name(model_path: &str) -> String {
 #[derive(Debug, Clone)]
 pub(super) struct ModelSettings {
     pub(super) path: String,
-    gpu_device: Option<i32>,
-    unload_timeout_minutes: u32,
-    no_gpu: bool,
+    pub(super) gpu_device: Option<i32>,
+    pub(super) unload_timeout_minutes: u32,
+    pub(super) no_gpu: bool,
 }
 
 /// Read the user's model selection out of `app_config.json`.
@@ -355,10 +444,7 @@ pub(super) struct ModelSettings {
 /// every transcription. Reading all three keys here keeps the handoff path
 /// honouring the user's GPU and unload-timeout choices too.
 pub(super) fn model_settings(app_handle: &tauri::AppHandle) -> Option<ModelSettings> {
-    use tauri_plugin_store::StoreExt;
-
-    let store = app_handle
-        .store(crate::config::STORE_FILENAME)
+    let store = crate::cmd::config::get_store(app_handle)
         .map_err(|error| tracing::warn!("handoff could not open the config store: {:?}", error))
         .ok()?;
 

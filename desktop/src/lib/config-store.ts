@@ -26,8 +26,14 @@ const CONFIG_CHANGED_EVENT = 'config-changed'
 const SAVE_COMMAND = 'save_app_config'
 
 let store: Store | null = null
+let resolvedStorePath: string = config.storeFilename
 const cache = new Map<string, unknown>()
 const listeners = new Map<string, Set<() => void>>()
+
+/** The store path passed to `@tauri-apps/plugin-store` (portable `<exe_dir>/data/app_config.json` or default). */
+export function getResolvedStoreFilename(): string {
+	return resolvedStorePath
+}
 
 function notify(key: string) {
 	for (const listener of listeners.get(key) ?? []) listener()
@@ -36,8 +42,14 @@ function notify(key: string) {
 /** Must finish before the first render, or every setting would flash its default. */
 export async function loadConfigStore() {
 	try {
+		try {
+			const backendPath = await invoke<string>('get_config_path')
+			if (backendPath) resolvedStorePath = backendPath
+		} catch {
+			resolvedStorePath = config.storeFilename
+		}
 		// The plugin's own save is off: it writes the file in place. Rust saves on every change instead.
-		const loaded = await load(config.storeFilename, { autoSave: false, defaults: {} })
+		const loaded = await load(resolvedStorePath, { autoSave: false, defaults: {} })
 		for (const [key, value] of await loaded.entries()) cache.set(key, value)
 		store = loaded
 		await loaded.onChange((key, value) => {

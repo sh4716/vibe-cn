@@ -44,19 +44,10 @@ function mount({ autoUpdate = true } = {}) {
 	)
 }
 
-/** The switch in the row whose label is `label`. */
-function switchFor(label: string) {
-	const row = screen.getByText(label).closest('div.flex.min-h-\\[52px\\]') as HTMLElement
-	return row.querySelector('[role="switch"]') as HTMLButtonElement
-}
-
 describe('update settings', () => {
-	it('shows automatic downloads as on by default and off when turned off', () => {
-		mount()
-		expect(switchFor(m.autoUpdate()).getAttribute('aria-checked')).toBe('true')
-		cleanup()
+	it('shows upstream auto-update as disabled in the Chinese Portable Edition', () => {
 		mount({ autoUpdate: false })
-		expect(switchFor(m.autoUpdate()).getAttribute('aria-checked')).toBe('false')
-		expect(switchFor(m.autoUpdate()).disabled).toBe(false)
+		expect(screen.getByText(m.portableUpdateDisabled())).toBeTruthy()
+		expect(screen.getByText(m.portableUpdateDisabledInfo())).toBeTruthy()
 	})
 })

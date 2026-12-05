@@ -13,6 +13,9 @@ export const discordURL = 'https://discord.gg/EcxWSstQN8'
 export const supportVibeURL = 'https://thewh1teagle.github.io/vibe/?action=support-vibe'
 export const privacyPolicyURL = 'https://thewh1teagle.github.io/vibe/?action=open-privacy-policy'
 export const storeFilename = 'app_config.json'
+/** Default HuggingFace download mirror for mainland China users. */
+export const defaultModelMirrorUrl = 'https://hf-mirror.com'
+export const officialHuggingFaceUrl = 'https://huggingface.co'
 
 /** What the catalog knows about a finished download, beyond the bytes themselves. */
 export interface ModelIntegrity {

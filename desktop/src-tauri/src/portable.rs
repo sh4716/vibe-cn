@@ -1,0 +1,595 @@
+//! Portable mode detection, path redirection, and hardware-aware model auto-selection.
+//!
+//! When `portable.flag` or a `models/` directory sits next to `vibe.exe`, Vibe runs completely
+//! self-contained: configuration, logs, WebView2 data, projects, and pre-bundled models all live
+//! beside the executable instead of `%APPDATA%` / `%LOCALAPPDATA%`.
+
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+use eyre::{Context, Result};
+use serde_json::{Map, Value};
+use tauri::{AppHandle, Manager};
+
+use crate::config::{DOCUMENTS_SUBFOLDER, STORE_FILENAME};
+use crate::error::CommandResult;
+use crate::server::GpuDevice;
+
+pub const PORTABLE_MARKER: &str = "portable.flag";
+pub const FIRERED_MODEL_FILENAME: &str = "firered-asr2-aed-zh.sherpa";
+pub const SENSEVOICE_MODEL_FILENAME: &str = "sensevoice-small.sherpa";
+pub const GPU_MODEL_FILENAME: &str = "ggml-large-v3-turbo.bin";
+pub const CPU_MODEL_FILENAME: &str = "ggml-small.bin";
+pub const FIRERED_MODEL_DISPLAY_NAME: &str = "FireRedASR2-AED（2026 · 中文与20+方言 · 自动标点）";
+pub const SENSEVOICE_MODEL_DISPLAY_NAME: &str = "SenseVoiceSmall（极速 · 中/粤/英/日/韩）";
+pub const GPU_MODEL_DISPLAY_NAME: &str = "Whisper Large v3 Turbo（全球100语种 · 高精度独显）";
+pub const CPU_MODEL_DISPLAY_NAME: &str = "Whisper Small（全球100语种 · 轻量均衡）";
+
+/// 4 GB cards often report ~3.95 GiB of dedicated VRAM via DXGI, so allow a small margin.
+pub const MIN_HIGH_VRAM_BYTES: u64 = 3_800 * 1024 * 1024;
+
+pub const DEFAULT_DISPLAY_LANGUAGE: &str = "zh-CN";
+pub const DEFAULT_MODEL_MIRROR_URL: &str = "https://hf-mirror.com";
+
+static PORTABLE_ROOT: OnceLock<Option<PathBuf>> = OnceLock::new();
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GpuAdapterVram {
+    pub name: String,
+    pub dedicated_vram_bytes: u64,
+    pub is_software: bool,
+}
+
+/// Detect portable mode from the directory containing the executable.
+pub fn detect_portable_root(exe_dir: &Path) -> Option<PathBuf> {
+    if exe_dir.join(PORTABLE_MARKER).exists() || exe_dir.join("models").is_dir() {
+        Some(exe_dir.to_path_buf())
+    } else {
+        None
+    }
+}
+
+/// The portable bundle directory (next to the running executable), or `None` for normal installs.
+pub fn portable_root() -> Option<PathBuf> {
+    PORTABLE_ROOT
+        .get_or_init(|| {
+            let exe = std::env::current_exe().ok()?;
+            let dir = exe.parent()?;
+            detect_portable_root(dir)
+        })
+        .clone()
+}
+
+pub fn is_portable() -> bool {
+    portable_root().is_some()
+}
+
+pub fn config_dir(app: &AppHandle) -> Result<PathBuf> {
+    if let Some(root) = portable_root() {
+        return Ok(root.join("data"));
+    }
+    app.path().app_config_dir().context("Can't get app config directory")
+}
+
+pub fn local_data_dir(app: &AppHandle) -> Result<PathBuf> {
+    if let Some(root) = portable_root() {
+        return Ok(root.join("data"));
+    }
+    app.path()
+        .app_local_data_dir()
+        .context("Can't get app local data directory")
+}
+
+pub fn cache_dir(app: &AppHandle) -> Result<PathBuf> {
+    if let Some(root) = portable_root() {
+        return Ok(root.join("data").join("cache"));
+    }
+    app.path().app_cache_dir().context("Can't get app cache directory")
+}
+
+pub fn default_models_dir(app: &AppHandle) -> Result<PathBuf> {
+    if let Some(root) = portable_root() {
+        return Ok(root.join("models"));
+    }
+    app.path()
+        .app_local_data_dir()
+        .context("Can't get default models directory")
+}
+
+pub fn default_projects_dir(app: &AppHandle) -> Result<PathBuf> {
+    if let Some(root) = portable_root() {
+        return Ok(root.join("data").join("projects"));
+    }
+    Ok(app
+        .path()
+        .document_dir()
+        .context("Can't get documents directory")?
+        .join(DOCUMENTS_SUBFOLDER))
+}
+
+pub fn webview_data_dir() -> Option<PathBuf> {
+    portable_root().map(|root| root.join("data").join("webview"))
+}
+
+pub fn store_path(app: &AppHandle) -> Result<PathBuf> {
+    Ok(config_dir(app)?.join(STORE_FILENAME))
+}
+
+/// Whether a GPU name/description identifies a CPU-emulated software renderer rather than real hardware.
+pub fn is_software_renderer_name(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    [
+        "microsoft basic",
+        "basic render",
+        "llvmpipe",
+        "swiftshader",
+        "lavapipe",
+        "warp",
+        "software",
+    ]
+    .iter()
+    .any(|marker| lower.contains(marker))
+}
+
+fn names_match(vulkan_text: &str, dxgi_name: &str) -> bool {
+    let a = vulkan_text.to_ascii_lowercase();
+    let b = dxgi_name.to_ascii_lowercase();
+    if a.is_empty() || b.is_empty() {
+        return false;
+    }
+    a.contains(&b) || b.contains(&a)
+}
+
+/// Decide whether this machine should default to the large GPU model (`Whisper Large v3 Turbo`)
+/// instead of the lightweight CPU/iGPU model (`Whisper Small`).
+///
+/// Rule:
+/// - Ignore software renderers (Microsoft Basic Render Driver, llvmpipe, SwiftShader, etc.).
+/// - A discrete Vulkan GPU (`type == "gpu"`) qualifies unless DXGI explicitly reports < 3.8 GiB VRAM.
+/// - An integrated Vulkan GPU (`type == "igpu"`) qualifies only when DXGI reports >= 3.8 GiB dedicated VRAM.
+pub fn has_high_end_gpu(devices: &[GpuDevice], dxgi_adapters: &[GpuAdapterVram]) -> bool {
+    for device in devices {
+        if is_software_renderer_name(&device.name) || is_software_renderer_name(&device.description) {
+            continue;
+        }
+        let matched = dxgi_adapters
+            .iter()
+            .find(|adapter| names_match(&device.description, &adapter.name) || names_match(&device.name, &adapter.name));
+        if let Some(adapter) = matched {
+            if adapter.is_software {
+                continue;
+            }
+            if device.device_type.eq_ignore_ascii_case("gpu") {
+                if adapter.dedicated_vram_bytes == 0 || adapter.dedicated_vram_bytes >= MIN_HIGH_VRAM_BYTES {
+                    return true;
+                }
+            } else if device.device_type.eq_ignore_ascii_case("igpu") && adapter.dedicated_vram_bytes >= MIN_HIGH_VRAM_BYTES {
+                return true;
+            }
+        } else if device.device_type.eq_ignore_ascii_case("gpu") {
+            return true;
+        }
+    }
+    false
+}
+
+#[cfg(windows)]
+pub fn query_dxgi_adapters() -> Vec<GpuAdapterVram> {
+    use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE};
+
+    let mut result = Vec::new();
+    let Ok(factory) = (unsafe { CreateDXGIFactory1::<IDXGIFactory1>() }) else {
+        return result;
+    };
+    let mut index = 0u32;
+    loop {
+        let Ok(adapter) = (unsafe { factory.EnumAdapters1(index) }) else {
+            break;
+        };
+        if let Ok(desc) = unsafe { adapter.GetDesc1() } {
+            let end = desc.Description.iter().position(|&c| c == 0).unwrap_or(desc.Description.len());
+            let name = String::from_utf16_lossy(&desc.Description[..end]);
+            let is_software = (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32) != 0 || is_software_renderer_name(&name);
+            result.push(GpuAdapterVram {
+                name,
+                dedicated_vram_bytes: desc.DedicatedVideoMemory as u64,
+                is_software,
+            });
+        }
+        index += 1;
+    }
+    result
+}
+
+#[cfg(not(windows))]
+pub fn query_dxgi_adapters() -> Vec<GpuAdapterVram> {
+    Vec::new()
+}
+
+fn is_helper_model_filename(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "ggml-silero-v6.2.0.bin"
+            | "nemotron-3-diarization-q8_0.gguf"
+            | "nemotron-3-diarization-f32.gguf"
+            | "wespeaker_en_voxceleb_cam++.onnx"
+            | "segmentation-3.0.onnx"
+    )
+}
+
+fn is_valid_transcription_model(path: &Path) -> bool {
+    if !path.is_file() {
+        return false;
+    }
+    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+        return false;
+    };
+    if is_helper_model_filename(name) {
+        return false;
+    }
+    let is_weight_ext = path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| {
+        ext.eq_ignore_ascii_case("bin")
+            || ext.eq_ignore_ascii_case("gguf")
+            || ext.eq_ignore_ascii_case("sherpa")
+    });
+    if !is_weight_ext {
+        return false;
+    }
+    crate::cmd::download::validate_model_file(path).is_ok()
+}
+
+/// Select the best valid transcription model in `models_dir`.
+///
+/// Priority:
+/// 1. Bundled 2026 Chinese + multi-dialect ONNX flagship (`firered-asr2-aed-zh.sherpa`), which
+///    runs smoothly on ordinary CPUs without GPU VRAM requirements.
+/// 2. Bundled ultra-fast multilingual ONNX model (`sensevoice-small.sherpa`).
+/// 3. Hardware-matched Whisper models (`ggml-large-v3-turbo.bin` on >= 4 GB GPU, `ggml-small.bin` otherwise).
+pub fn select_best_model_in_dir(models_dir: &Path, prefer_gpu_model: bool) -> Option<PathBuf> {
+    let preferred: &[&str] = if prefer_gpu_model {
+        &[
+            FIRERED_MODEL_FILENAME,
+            SENSEVOICE_MODEL_FILENAME,
+            GPU_MODEL_FILENAME,
+            "whisper-large-v3-turbo.bin",
+            CPU_MODEL_FILENAME,
+            "whisper-small.bin",
+        ]
+    } else {
+        &[
+            FIRERED_MODEL_FILENAME,
+            SENSEVOICE_MODEL_FILENAME,
+            CPU_MODEL_FILENAME,
+            "whisper-small.bin",
+            GPU_MODEL_FILENAME,
+            "whisper-large-v3-turbo.bin",
+        ]
+    };
+    for name in preferred {
+        let candidate = models_dir.join(name);
+        if is_valid_transcription_model(&candidate) {
+            return Some(candidate);
+        }
+    }
+    let mut others: Vec<PathBuf> = std::fs::read_dir(models_dir)
+        .ok()?
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| is_valid_transcription_model(path))
+        .collect();
+    others.sort();
+    others.into_iter().next()
+}
+
+/// If a saved portable model path moved to a new drive/directory, relocate it inside `models_dir`.
+pub fn relocate_model_path(saved_path: &str, models_dir: &Path) -> Option<PathBuf> {
+    let existing = Path::new(saved_path);
+    if is_valid_transcription_model(existing) {
+        return Some(existing.to_path_buf());
+    }
+    let file_name = existing.file_name()?;
+    let candidate = models_dir.join(file_name);
+    if is_valid_transcription_model(&candidate) {
+        return Some(candidate);
+    }
+    None
+}
+
+/// Detect hardware capability using `vibe-server devices` + DXGI VRAM metadata.
+pub fn detect_prefer_gpu_model(app: &AppHandle) -> bool {
+    let devices = crate::cmd::server_cmd::resolve_server_binary(app)
+        .ok()
+        .and_then(|binary| crate::server::list_gpu_devices(&binary).ok())
+        .unwrap_or_default();
+    let dxgi = query_dxgi_adapters();
+    let prefer = has_high_end_gpu(&devices, &dxgi);
+    tracing::info!(
+        vulkan_devices = ?devices,
+        dxgi_adapters = ?dxgi,
+        prefer_gpu_model = prefer,
+        "hardware capability probe finished"
+    );
+    prefer
+}
+
+/// Initialize Chinese Portable Edition defaults and hardware-aware model selection before the UI loads.
+pub fn bootstrap_defaults(app: &AppHandle) {
+    let Ok(store) = crate::cmd::config::get_store(app) else {
+        tracing::warn!("portable bootstrap skipped: could not open store");
+        return;
+    };
+
+    let mut changed = false;
+
+    if store.get("general.displayLanguage").is_none() {
+        store.set("general.displayLanguage", Value::String(DEFAULT_DISPLAY_LANGUAGE.to_string()));
+        changed = true;
+    }
+    if store.get("analytics_enabled").is_none() {
+        store.set("analytics_enabled", Value::Bool(false));
+        changed = true;
+    }
+    if store.get("general.autoUpdate").is_none() {
+        store.set("general.autoUpdate", Value::Bool(false));
+        changed = true;
+    }
+    if store.get("model.mirrorUrl").is_none() {
+        store.set("model.mirrorUrl", Value::String(DEFAULT_MODEL_MIRROR_URL.to_string()));
+        changed = true;
+    }
+    if store.get("transcription.forceSimplifiedChinese").is_none() {
+        store.set("transcription.forceSimplifiedChinese", Value::Bool(true));
+        changed = true;
+    }
+
+    if let Ok(models_dir) = default_models_dir(app) {
+        if models_dir.is_dir() {
+            // Ensure bundled models get clear Chinese labels in the model dropdown.
+            let mut names = match store.get("model.displayNames") {
+                Some(Value::Object(map)) => map,
+                _ => Map::new(),
+            };
+            let mut names_changed = false;
+            for (file, label) in [
+                (FIRERED_MODEL_FILENAME, FIRERED_MODEL_DISPLAY_NAME),
+                (SENSEVOICE_MODEL_FILENAME, SENSEVOICE_MODEL_DISPLAY_NAME),
+                (GPU_MODEL_FILENAME, GPU_MODEL_DISPLAY_NAME),
+                (CPU_MODEL_FILENAME, CPU_MODEL_DISPLAY_NAME),
+            ] {
+                let candidate = models_dir.join(file);
+                if candidate.is_file() {
+                    let key = candidate.to_string_lossy().to_string();
+                    if !names.contains_key(&key) {
+                        names.insert(key, Value::String(label.to_string()));
+                        names_changed = true;
+                    }
+                }
+            }
+            if let Ok(entries) = std::fs::read_dir(&models_dir) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if crate::sherpa::is_sherpa_model_path(&path) {
+                        let key = path.to_string_lossy().to_string();
+                        if !names.contains_key(&key) {
+                            if let Ok(manifest) = crate::sherpa::SherpaModelManifest::load(&path) {
+                                names.insert(key, Value::String(manifest.name));
+                                names_changed = true;
+                            }
+                        }
+                    }
+                }
+            }
+            if names_changed {
+                store.set("model.displayNames", Value::Object(names));
+                changed = true;
+            }
+
+            // Relocate or auto-select the active model so first launch lands directly on the main UI.
+            let current = store
+                .get("model.path")
+                .and_then(|value| value.as_str().map(str::to_string))
+                .filter(|value| !value.is_empty());
+
+            let next_model = match current.as_deref() {
+                Some(saved) => relocate_model_path(saved, &models_dir).or_else(|| {
+                    let prefer_gpu = detect_prefer_gpu_model(app);
+                    select_best_model_in_dir(&models_dir, prefer_gpu)
+                }),
+                None => {
+                    let prefer_gpu = detect_prefer_gpu_model(app);
+                    select_best_model_in_dir(&models_dir, prefer_gpu)
+                }
+            };
+
+            if let Some(selected) = next_model {
+                let selected_str = selected.to_string_lossy().to_string();
+                if current.as_deref() != Some(selected_str.as_str()) {
+                    tracing::info!("portable bootstrap selected model: {}", selected_str);
+                    store.set("model.path", Value::String(selected_str));
+                    changed = true;
+                }
+            }
+        }
+    }
+
+    if changed {
+        if let Err(error) = crate::cmd::config::save_store(app) {
+            tracing::warn!("could not persist portable bootstrap defaults: {error:#}");
+        }
+    }
+}
+
+#[tauri::command]
+pub fn is_portable_mode() -> bool {
+    is_portable()
+}
+
+/// Pick the hardware-appropriate model from the active models folder.
+#[tauri::command]
+pub async fn select_recommended_model(app_handle: AppHandle) -> CommandResult<Option<String>> {
+    let models_folder = crate::cmd::app::get_models_folder(app_handle.clone())?;
+    let prefer_gpu = detect_prefer_gpu_model(&app_handle);
+    Ok(select_best_model_in_dir(&models_folder, prefer_gpu).map(|path| path.to_string_lossy().to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("vibe-portable-{name}-{}", crate::ffmpeg::random_string(10)));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn write_dummy_ggml(path: &Path) {
+        let mut bytes = vec![0u8; 300 * 1024];
+        bytes[..4].copy_from_slice(b"lmgg");
+        std::fs::write(path, bytes).unwrap();
+    }
+
+    fn gpu(name: &str, description: &str, device_type: &str) -> GpuDevice {
+        GpuDevice {
+            index: 0,
+            name: name.to_string(),
+            description: description.to_string(),
+            device_type: device_type.to_string(),
+        }
+    }
+
+    #[test]
+    fn detects_portable_mode_from_flag_or_models_dir() {
+        let dir = scratch("detect");
+        assert_eq!(detect_portable_root(&dir), None);
+
+        std::fs::write(dir.join(PORTABLE_MARKER), b"").unwrap();
+        assert_eq!(detect_portable_root(&dir), Some(dir.clone()));
+
+        std::fs::remove_file(dir.join(PORTABLE_MARKER)).unwrap();
+        std::fs::create_dir(dir.join("models")).unwrap();
+        assert_eq!(detect_portable_root(&dir), Some(dir.clone()));
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn high_end_gpu_detection_distinguishes_discrete_igpu_vram_and_software() {
+        // No GPU -> false
+        assert!(!has_high_end_gpu(&[], &[]));
+
+        // Software renderer -> false
+        assert!(!has_high_end_gpu(
+            &[gpu("Vulkan0", "Microsoft Basic Render Driver", "gpu")],
+            &[]
+        ));
+        assert!(!has_high_end_gpu(&[gpu("Vulkan0", "llvmpipe (LLVM 17)", "gpu")], &[]));
+
+        // Discrete GPU with >= 4GB VRAM -> true
+        assert!(has_high_end_gpu(
+            &[gpu("Vulkan0", "NVIDIA GeForce RTX 4060", "gpu")],
+            &[GpuAdapterVram {
+                name: "NVIDIA GeForce RTX 4060".into(),
+                dedicated_vram_bytes: 8 * 1024 * 1024 * 1024,
+                is_software: false,
+            }]
+        ));
+
+        // Discrete GPU with only 2GB VRAM -> false
+        assert!(!has_high_end_gpu(
+            &[gpu("Vulkan0", "NVIDIA GeForce GT 1030", "gpu")],
+            &[GpuAdapterVram {
+                name: "NVIDIA GeForce GT 1030".into(),
+                dedicated_vram_bytes: 2 * 1024 * 1024 * 1024,
+                is_software: false,
+            }]
+        ));
+
+        // Low-VRAM integrated GPU (128MB) -> false
+        assert!(!has_high_end_gpu(
+            &[gpu("Vulkan0", "Intel(R) UHD Graphics", "igpu")],
+            &[GpuAdapterVram {
+                name: "Intel(R) UHD Graphics".into(),
+                dedicated_vram_bytes: 128 * 1024 * 1024,
+                is_software: false,
+            }]
+        ));
+
+        // High-VRAM integrated GPU (4GB+) -> true
+        assert!(has_high_end_gpu(
+            &[gpu("Vulkan0", "AMD Radeon(TM) 780M Graphics", "igpu")],
+            &[GpuAdapterVram {
+                name: "AMD Radeon(TM) 780M Graphics".into(),
+                dedicated_vram_bytes: 4 * 1024 * 1024 * 1024,
+                is_software: false,
+            }]
+        ));
+    }
+
+    #[test]
+    fn selects_gpu_or_cpu_bundled_model_and_skips_helpers() {
+        let dir = scratch("select");
+        write_dummy_ggml(&dir.join(GPU_MODEL_FILENAME));
+        write_dummy_ggml(&dir.join(CPU_MODEL_FILENAME));
+        write_dummy_ggml(&dir.join("ggml-silero-v6.2.0.bin"));
+
+        assert_eq!(
+            select_best_model_in_dir(&dir, true),
+            Some(dir.join(GPU_MODEL_FILENAME))
+        );
+        assert_eq!(
+            select_best_model_in_dir(&dir, false),
+            Some(dir.join(CPU_MODEL_FILENAME))
+        );
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn prefers_sherpa_chinese_dialect_model_when_present() {
+        let dir = scratch("sherpa-prio");
+        write_dummy_ggml(&dir.join(GPU_MODEL_FILENAME));
+        write_dummy_ggml(&dir.join(CPU_MODEL_FILENAME));
+
+        let assets = dir.join("sherpa").join("fr");
+        std::fs::create_dir_all(&assets).unwrap();
+        std::fs::write(assets.join("encoder.int8.onnx"), b"enc").unwrap();
+        std::fs::write(assets.join("decoder.int8.onnx"), b"dec").unwrap();
+        std::fs::write(assets.join("tokens.txt"), b"a 0\n").unwrap();
+        std::fs::write(
+            dir.join(FIRERED_MODEL_FILENAME),
+            r#"{
+                "version": 1,
+                "id": "firered-asr2-aed-zh",
+                "name": "FireRedASR2-AED",
+                "engine": "fire_red_asr",
+                "encoder": "sherpa/fr/encoder.int8.onnx",
+                "decoder": "sherpa/fr/decoder.int8.onnx",
+                "tokens": "sherpa/fr/tokens.txt"
+            }"#,
+        )
+        .unwrap();
+
+        assert_eq!(
+            select_best_model_in_dir(&dir, true),
+            Some(dir.join(FIRERED_MODEL_FILENAME))
+        );
+        assert_eq!(
+            select_best_model_in_dir(&dir, false),
+            Some(dir.join(FIRERED_MODEL_FILENAME))
+        );
+        let relocated = relocate_model_path(r"Z:\Moved\Vibe\models\firered-asr2-aed-zh.sherpa", &dir);
+        assert_eq!(relocated, Some(dir.join(FIRERED_MODEL_FILENAME)));
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn relocates_model_after_moving_portable_folder() {
+        let dir = scratch("relocate");
+        write_dummy_ggml(&dir.join(CPU_MODEL_FILENAME));
+        let relocated = relocate_model_path(r"X:\OldDrive\Vibe-CN\models\ggml-small.bin", &dir);
+        assert_eq!(relocated, Some(dir.join(CPU_MODEL_FILENAME)));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

@@ -44,8 +44,7 @@ static STAGING_VERIFIED: std::sync::atomic::AtomicBool = std::sync::atomic::Atom
 /// Resolve the staging folder under the app cache dir. Call once, early in setup, before
 /// anything reads [`get_vibe_temp_folder`].
 pub fn init_staging_dir(app: &tauri::AppHandle) {
-    use tauri::Manager;
-    let dir = match app.path().app_cache_dir() {
+    let dir = match crate::portable::cache_dir(app) {
         Ok(cache) => cache.join(STAGING_FOLDER_NAME),
         Err(error) => {
             tracing::error!("no app cache dir, using the fallback staging folder: {error}");

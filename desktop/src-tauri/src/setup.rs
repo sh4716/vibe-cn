@@ -14,6 +14,7 @@ pub static STATIC_APP: Lazy<std::sync::Mutex<Option<tauri::AppHandle>>> = Lazy::
 
 pub struct ServerState {
     pub process: Option<ServerProcess>,
+    pub sherpa: Option<std::sync::Arc<std::sync::Mutex<crate::sherpa::SherpaSession>>>,
 }
 
 /// Lets a window navigate only within the app's own pages. A link or a script that tries to load
@@ -51,16 +52,24 @@ pub fn is_app_url(url: &tauri::Url, dev_url: Option<&tauri::Url>) -> bool {
 }
 
 pub fn setup(app: &App) -> Result<(), Box<dyn std::error::Error>> {
-    // Create app directories
-    let local_app_data_dir = app.path().app_local_data_dir()?;
-    let app_config_dir = app.path().app_config_dir()?;
+    // Create app directories (in portable mode these point to <exe_dir>/data and <exe_dir>/models)
+    let local_app_data_dir = crate::portable::local_data_dir(app.handle())?;
+    let app_config_dir = crate::portable::config_dir(app.handle())?;
     fs::create_dir_all(&local_app_data_dir)
         .unwrap_or_else(|_| panic!("cant create local app data directory at {}", local_app_data_dir.display()));
     fs::create_dir_all(&app_config_dir)
         .unwrap_or_else(|_| panic!("cant create app config directory at {}", app_config_dir.display()));
+    if crate::portable::is_portable() {
+        if let Ok(models_dir) = crate::portable::default_models_dir(app.handle()) {
+            let _ = fs::create_dir_all(&models_dir);
+        }
+    }
 
     // Manage server state
-    app.manage(Mutex::new(ServerState { process: None }));
+    app.manage(Mutex::new(ServerState {
+        process: None,
+        sherpa: None,
+    }));
     app.manage(crate::dictation_indicator::DictationIndicatorRuntime::default());
 
     // Before the store reads the file: a save cut short by a crash is put right first.
@@ -76,6 +85,8 @@ pub fn setup(app: &App) -> Result<(), Box<dyn std::error::Error>> {
         *app_handle = Some(app.handle().clone());
     }
     crate::logging::setup_logging(app.handle(), store).unwrap();
+    // Initialize Chinese Portable defaults & hardware-matched pre-bundled model before webview opens.
+    crate::portable::bootstrap_defaults(app.handle());
     // Before anything touches the staging folder, including the sweep right below.
     crate::ffmpeg::init_staging_dir(app.handle());
     // From here on a panic reaches the log file, with its backtrace.
@@ -143,7 +154,7 @@ pub fn setup(app: &App) -> Result<(), Box<dyn std::error::Error>> {
         let after_update = crate::updater::begin(app.handle());
         let shown = after_update || !background_launch;
         // Create main window
-        let builder = tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::App("index.html".into()))
+        let mut builder = tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::App("index.html".into()))
             .inner_size(800.0, 700.0)
             .min_inner_size(800.0, 700.0)
             .center()
@@ -153,6 +164,11 @@ pub fn setup(app: &App) -> Result<(), Box<dyn std::error::Error>> {
             .shadow(true)
             .visible(shown)
             .on_navigation(navigation_guard(app));
+        #[cfg(windows)]
+        if let Some(webview_dir) = crate::portable::webview_data_dir() {
+            let _ = fs::create_dir_all(&webview_dir);
+            builder = builder.data_directory(webview_dir);
+        }
         // The web content extends under the titlebar so the sidebar toggle can sit
         // beside the traffic lights (ChatGPT-desktop style); the topbar is a drag region.
         #[cfg(target_os = "macos")]

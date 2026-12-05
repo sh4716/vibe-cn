@@ -50,7 +50,7 @@ export const UpdaterContext = createContext<UpdaterContextType>({
 	setChannel: async () => {},
 	installNow: async () => {},
 	remindLater: async () => {},
-	autoUpdate: true,
+	autoUpdate: false,
 	setAutoUpdate: async () => {},
 	fakeUpdate: false,
 	setFakeUpdate: () => {},
@@ -69,7 +69,7 @@ export function UpdaterProvider({ children }: { children: React.ReactNode }) {
 	const [state, setState] = useState<UpdateState>(initialUpdateState)
 	const { setState: setErrorModal } = useContext(ErrorModalContext)
 	const [channel] = usePersisted<UpdateChannel>(CONFIG_KEYS.updateChannel, 'stable')
-	const [autoUpdate] = usePersisted<boolean>(CONFIG_KEYS.autoUpdate, true)
+	const [autoUpdate] = usePersisted<boolean>(CONFIG_KEYS.autoUpdate, false)
 	const [fakeUpdate, setFakeUpdateState] = useState(readFakeUpdate)
 
 	useEffect(() => {

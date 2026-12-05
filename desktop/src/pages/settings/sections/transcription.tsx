@@ -67,6 +67,12 @@ export function TranscriptionSection({ vm, onOpenAutoExport }: { vm: SettingsVie
 				<div className="[&>div]:flex [&>div]:min-h-[52px] [&>div]:items-center [&>div]:justify-between [&>div]:gap-4 [&>div]:space-y-0 [&>div]:px-4 [&>div]:py-2.5 [&_label]:text-sm [&_label]:font-normal [&_button]:h-9 [&_button]:w-52 [&_button]:rounded-lg">
 					<LanguageInput />
 				</div>
+				<SettingsRow label={m.forceSimplifiedChinese()} description={m.forceSimplifiedChineseInfo()}>
+					<Switch
+						checked={vm.preference.forceSimplifiedChinese}
+						onCheckedChange={(checked) => void vm.preference.setForceSimplifiedChinese(checked)}
+					/>
+				</SettingsRow>
 				<SettingsRow label={m.autoExport()} description={autoExport.enabled ? describeAutoExport(autoExport) : m.autoExportInfo()}>
 					<div className="flex items-center gap-3">
 						<Button variant="outline" size="sm" className="rounded-lg" onClick={onOpenAutoExport}>

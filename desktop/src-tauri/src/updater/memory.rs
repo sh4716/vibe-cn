@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 
 const FILE: &str = "update-memory.json";
 
@@ -43,7 +43,7 @@ pub fn now_secs() -> u64 {
 }
 
 fn path(app: &AppHandle) -> Option<PathBuf> {
-    Some(app.path().app_config_dir().ok()?.join(FILE))
+    Some(crate::portable::config_dir(app).ok()?.join(FILE))
 }
 
 impl Memory {

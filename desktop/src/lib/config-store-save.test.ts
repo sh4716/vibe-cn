@@ -47,6 +47,7 @@ describe('settings are saved atomically', () => {
 	it('leaves ordinary writes to the backend, which saves on every change', async () => {
 		const store = await freshStore()
 		await store.loadConfigStore()
+		tauri.invokes.length = 0
 		store.writeConfig('player.playbackRate', 1.5)
 		store.deleteConfig('general.theme')
 		await Promise.resolve()
@@ -58,6 +59,7 @@ describe('settings are saved atomically', () => {
 	it('asks for the atomic save, with no arguments, when Rust reads the value right after', async () => {
 		const store = await freshStore()
 		await store.loadConfigStore()
+		tauri.invokes.length = 0
 		await store.writeConfigNow('general.updateChannel', 'beta')
 		expect(tauri.values.get('general.updateChannel')).toBe('beta')
 		expect(tauri.invokes).toEqual([['save_app_config', undefined]])
@@ -79,6 +81,7 @@ describe('settings are saved atomically', () => {
 		const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
 		const store = await freshStore()
 		await store.loadConfigStore()
+		tauri.invokes.length = 0
 		await store.writeConfigNow('b', 2)
 		expect(tauri.invokes).toEqual([])
 		expect(tauri.pluginSaves).toBe(0)

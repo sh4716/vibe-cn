@@ -43,8 +43,55 @@
 				"sv-SE": "Allroundmodellen: träffsäker på cirka 100 språk.",
 				"tr-TR": "Çok yönlü model: yaklaşık 100 dilde doğru sonuç verir.",
 				"vi-VN": "Mô hình đa năng: chính xác với khoảng 100 ngôn ngữ.",
-				"zh-CN": "全能型：支持约 100 种语言，准确率高。",
+				"zh-CN": "全能高精度型：支持约 100 种语言，中文准确率高，推荐独立显卡使用。",
 				"zh-HK": "全能之選：支援約 100 種語言，準確度高。"
+			}
+		},
+		{
+			"id": "whisper-small",
+			"name": "Whisper Small",
+			"languages": [
+				"*"
+			],
+			"tags": [
+				"small",
+				"fast"
+			],
+			"publisher": {
+				"name": "OpenAI",
+				"url": "https://huggingface.co/openai/whisper-small"
+			},
+			"license": "MIT",
+			"url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin",
+			"size": 487601967,
+			"sha256": "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b",
+			"description": {
+				"en-US": "Balanced multilingual model: runs fast on CPU and integrated graphics with good accuracy.",
+				"zh-CN": "轻量均衡型：支持约 100 种语言，纯 CPU 与核显即可流畅运行，兼顾速度与中文准确率。",
+				"zh-HK": "輕量均衡型：支援約 100 種語言，純 CPU 與內顯亦可流暢運行。"
+			}
+		},
+		{
+			"id": "belle-whisper-large-v3-zh-punct-q8_0",
+			"name": "BELLE-2 Whisper Large v3 中文精调 (Q8_0)",
+			"languages": [
+				"zh"
+			],
+			"tags": [
+				"accurate"
+			],
+			"publisher": {
+				"name": "BELLE-2",
+				"url": "https://huggingface.co/BELLE-2/Belle-whisper-large-v3-zh-punct"
+			},
+			"license": "Apache-2.0",
+			"url": "https://huggingface.co/uosx/Belle-whisper-large-v3-zh-punct-ggml/resolve/main/ggml-belle-large-v3-zh-punct-q8_0.bin",
+			"size": 1656538283,
+			"sha256": "72a4e894596adeda4c94b7e5e217ba04223ae3560fbc85d38496be4acbcfb9cc",
+			"description": {
+				"en-US": "Mandarin Chinese fine-tuned Whisper Large v3 with punctuation (Q8_0, 1.58 GB, GPU recommended).",
+				"zh-CN": "中文普通话精调版 Whisper Large v3（自带标点，4G+ 独显可用，适合标准普通话会议与播客）。",
+				"zh-HK": "中文普通話微調版 Whisper Large v3（自帶標點，建議獨立顯卡使用）。"
 			}
 		},
 		{
