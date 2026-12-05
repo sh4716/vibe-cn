@@ -1,0 +1,82 @@
+# vibe-server tasks. Run `chore list` to see them.
+#
+# The pinned ggml release tag, e.g. "v0.22.0".
+version=$(read $ROOT/libs/ggml-version)
+ggml_raw=https://raw.githubusercontent.com/ggml-org/ggml
+ggml_blob=https://github.com/ggml-org/ggml/blob
+
+# Everything that determines the prebuilt ggml libraries lives in libs/, and the
+# tasks that build, publish and fetch them with it: the git tree hash of that
+# directory names the release they are stored under.
+include libs/libs.chore
+
+# Fetch the pinned ggml headers into libs/include.
+task fetch-headers {
+	out=$ROOT/libs/include
+	mkdir $out
+	for name in ggml.h ggml-cpu.h ggml-alloc.h ggml-backend.h gguf.h {
+		download $ggml_raw/$version/include/$name $out/$name.raw --timeout 120
+		echo "// Fetched: $NOW" > $out/$name
+		echo "// Source: $ggml_blob/$version/include/$name" >> $out/$name
+		echo "// Version: $version" >> $out/$name
+		echo "" >> $out/$name
+		read $out/$name.raw >> $out/$name
+		remove $out/$name.raw
+		echo "wrote $name ($version)"
+	}
+}
+
+# Package a built vibe-server binary with ffmpeg: package-release <binary> <goos> <goarch> <out>.
+task package-release binary goos goarch out {
+	if !exists $1 { fail "binary not found: $1" }
+	stage=$ROOT/target/server-package
+	remove $stage
+	mkdir $stage
+
+	name=vibe-server
+	if $2 == windows { name=vibe-server.exe }
+	copy $1 $stage/$name
+	chmod 755 $stage/$name
+
+	# ffmpeg ships inside the app and runs on every file a user opens, so each archive is
+	# pinned by hash; a changed upload fails the build instead of reaching a release.
+	# macOS: the ffmpeg 8.0 builds from osxexperts.net, taken from this project's own
+	# server-v0.6.17 archives. That release checked them against the site's zips (the Intel one
+	# matches the checksum the site publishes); the site has since removed the arm64 zip, so
+	# the copy that already shipped is the one that stays downloadable. To move to a newer
+	# ffmpeg, point these at the new upstream archive and its hash once, release, then point
+	# them back at that release.
+	# Windows: gyan.dev's versioned release, from its GitHub mirror; the hash equals the one
+	# gyan.dev publishes beside the archive.
+	url=""
+	sum=""
+	pack=ffmpeg.zip
+	if $2 == darwin && $3 == amd64 {
+		url=gh://thewh1teagle/vibe/server-v0.6.17/vibe-server-darwin-amd64-with-ffmpeg.tar.gz
+		sum=7cc3308fe937f9d6491dd04bf384c71bc9b0a5f8ee33a7ccd3456eb967f05969
+		pack=ffmpeg.tar.gz
+	} else if $2 == darwin && $3 == arm64 {
+		url=gh://thewh1teagle/vibe/server-v0.6.17/vibe-server-darwin-arm64-with-ffmpeg.tar.gz
+		sum=ec5b0bb9864242e17ddde19dcec26bd53e382bc1f78d4e412a972ca1ae87f9e3
+		pack=ffmpeg.tar.gz
+	} else if $2 == windows && $3 == amd64 {
+		url=gh://GyanD/codexffmpeg/9.0.2/ffmpeg-9.0.2-essentials_build.zip
+		sum=60f467265b1e312373dbcd92200c2618a74850f98d3d078e94296bb3fa2047ba
+	} else { fail "unsupported target for ffmpeg URL: $2/$3" }
+
+	download $url $stage/$pack --timeout 180 --sha256 $sum
+	if $2 == windows {
+		extract $stage/$pack $stage --member ffmpeg.exe --strip 2
+		remove $stage/$pack
+		chmod 755 $stage/ffmpeg.exe
+	} else {
+		extract $stage/$pack $stage --member ffmpeg
+		remove $stage/$pack
+		chmod 755 $stage/ffmpeg
+	}
+
+	# The binary and ffmpeg sit at the archive root; Vibe's setup task extracts them by name.
+	archive $stage/ $4
+	remove $stage
+	echo "packaged $4"
+}
