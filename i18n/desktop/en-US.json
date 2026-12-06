@@ -202,7 +202,7 @@
 	"printTooltip": "Print",
 	"privacy": "Privacy",
 	"privacyPolicy": "Privacy Policy",
-	"projectLink": "About Vibe",
+	"projectLink": "About Vibe-CN",
 	"prompt": "Prompt",
 	"recognizeSpeakers": "Recognize speakers",
 	"record": "Record",
@@ -289,7 +289,7 @@
 	"summaryFailed": "Could not create summary",
 	"retrySummary": "Try again",
 	"summaryTab": "Summary",
-	"supportTheProject": "Support Vibe",
+	"supportTheProject": "Support & Follow",
 	"supportsFormats": "Supports audio and video files",
 	"swaggerDocs": "Swagger docs",
 	"tempFolder": "Temporary files",
@@ -821,5 +821,13 @@
 	"forceSimplifiedChineseInfo": "Automatically guides Chinese transcription and converts Traditional Chinese characters to Simplified Chinese across the preview and all exported formats.",
 	"downloadRequiredVadTitle": "Download required VAD model",
 	"downloadRequiredVadQuestion": "This transcription model requires Silero VAD. Download it before selecting the model?",
-	"downloadingVadShort": "Downloading Silero VAD model…"
+	"downloadingVadShort": "Downloading Silero VAD model…",
+	"upstreamProject": "Upstream Vibe",
+	"supportModalTitle": "Support & Updates",
+	"supportModalIntro": "Vibe-CN is a Chinese dialect dual-engine portable edition maintained by the WeChat Official Account \"离线工具箱\" based on the open-source project thewh1teagle/vibe (MIT License).",
+	"supportModalWechatTitle": "WeChat Official Account: 离线工具箱",
+	"supportModalWechatDesc": "Scan with WeChat to follow \"离线工具箱\" for Vibe-CN updates, guides, and curated offline tools.",
+	"supportModalUpstreamNote": "Core desktop app originally created by thewh1teagle/vibe (MIT License). Thanks to the upstream author for open-sourcing Vibe.",
+	"supportUpstreamAuthor": "Support Upstream Author",
+	"visitVibeCnRepo": "Visit Vibe-CN Repo"
 }

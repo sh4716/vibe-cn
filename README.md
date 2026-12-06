@@ -135,3 +135,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\package-cn-portabl
 - **语音识别模型**：小红书 [FireRedASR2-AED](https://github.com/FireRedTeam/FireRedASR2S)（Apache-2.0）、阿里通义 [SenseVoice](https://github.com/FunAudioLLM/SenseVoice)（Apache-2.0）、OpenAI [Whisper](https://github.com/openai/whisper)（MIT）
 - **说话人分离、VAD 与标点**：Rev.ai [Reverb Diarization v1](https://huggingface.co/Revai/reverb-diarization-v1)（Apache-2.0）、阿里 [3D-Speaker CAM++](https://github.com/modelscope/3D-Speaker)（Apache-2.0）、FunASR CT-Transformer（MIT）、Silero VAD（MIT）、NVIDIA Nemotron Diarization（OpenMDW-1.1）
 - **工具与词典**：[OpenCC](https://github.com/BYVoid/OpenCC)（Apache-2.0）、[yt-dlp](https://github.com/yt-dlp/yt-dlp)（Unlicense）、[FFmpeg](https://ffmpeg.org/)
+
+---
+
+## 关注更新与更多离线工具
+
+Vibe-CN 中文方言便携版由微信公众号 **「离线工具箱」** 基于 MIT 开源项目 `thewh1teagle/vibe` 持续本地化维护。欢迎微信扫码关注，获取后续版本更新、完整教程与更多精选离线本地工具：
+
+<p align="center">
+  <img width="200px" alt="离线工具箱公众号二维码" src="./design/wechat-qr.jpg" />
+</p>
+

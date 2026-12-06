@@ -1,15 +1,17 @@
 import { disable, enable, isEnabled } from '@tauri-apps/plugin-autostart'
 import { openUrl } from '@tauri-apps/plugin-opener'
-import { Moon, Sun } from 'lucide-react'
+import { ExternalLink, Moon, Sun } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { m } from '~/paraglide/messages.js'
-import { ReactComponent as DiscordIcon } from '~/icons/discord.svg'
+import wechatQr from '~/assets/wechat-qr.jpg'
 import { ReactComponent as GithubIcon } from '~/icons/github.svg'
 import { ReactComponent as HeartIcon } from '~/icons/heart.svg'
 import { ReactComponent as LinkIcon } from '~/icons/link.svg'
 import * as config from '~/lib/config'
 import { DisplayLanguageInput } from '~/components/display-language-input'
+import { Button } from '~/components/ui/button'
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '~/components/ui/dialog'
 import { Switch } from '~/components/ui/switch'
 import { SettingsGroup, SettingsRow, type SettingsViewModel } from './shared'
 
@@ -62,6 +64,7 @@ function LaunchAtStartupSwitch() {
 }
 
 export function GeneralSection({ vm }: { vm: SettingsViewModel }) {
+	const [supportOpen, setSupportOpen] = useState(false)
 	const themeLabels = { light: m.light, dark: m.dark } as const
 	const themeIcons = { light: Sun, dark: Moon } as const
 
@@ -118,8 +121,8 @@ export function GeneralSection({ vm }: { vm: SettingsViewModel }) {
 					{[
 						{ label: m.projectLink(), icon: LinkIcon, action: () => openUrl(config.aboutURL) },
 						{ label: m.reportIssue(), icon: GithubIcon, action: vm.reportIssue },
-						{ label: m.supportTheProject(), icon: HeartIcon, action: () => openUrl(config.supportVibeURL), support: true },
-						{ label: m.discordCommunity(), icon: DiscordIcon, action: () => openUrl(config.discordURL) },
+						{ label: m.upstreamProject(), icon: ExternalLink, action: () => openUrl(config.upstreamRepoURL) },
+						{ label: m.supportTheProject(), icon: HeartIcon, action: () => setSupportOpen(true), support: true },
 					].map(({ label, icon: Icon, action, support }) => (
 						<button
 							key={label}
@@ -132,6 +135,37 @@ export function GeneralSection({ vm }: { vm: SettingsViewModel }) {
 					))}
 				</div>
 			</section>
+
+			<Dialog open={supportOpen} onOpenChange={setSupportOpen}>
+				<DialogContent className="max-w-md">
+					<DialogHeader>
+						<DialogTitle>{m.supportModalTitle()}</DialogTitle>
+						<DialogDescription className="pt-1 text-xs leading-relaxed">{m.supportModalIntro()}</DialogDescription>
+					</DialogHeader>
+					<div className="flex flex-col items-center gap-3 py-1 text-center">
+						<div className="rounded-xl border border-border/60 bg-white p-3 shadow-xs">
+							<img src={wechatQr} alt={m.supportModalWechatTitle()} className="h-44 w-44 rounded-md object-contain" />
+						</div>
+						<div className="space-y-1">
+							<p className="text-sm font-semibold">{m.supportModalWechatTitle()}</p>
+							<p className="max-w-xs text-xs leading-relaxed text-muted-foreground">{m.supportModalWechatDesc()}</p>
+						</div>
+					</div>
+					<div className="space-y-2.5 border-t border-border/60 pt-3">
+						<p className="text-center text-[11px] leading-relaxed text-muted-foreground">{m.supportModalUpstreamNote()}</p>
+						<div className="flex flex-wrap items-center justify-center gap-2">
+							<Button type="button" size="sm" variant="outline" className="text-xs" onClick={() => openUrl(config.supportVibeURL)}>
+								<HeartIcon aria-hidden="true" className="h-3.5 w-3.5 fill-rose-500 text-rose-500" />
+								{m.supportUpstreamAuthor()}
+							</Button>
+							<Button type="button" size="sm" variant="ghost" className="text-xs" onClick={() => openUrl(config.repoURL)}>
+								<GithubIcon aria-hidden="true" className="h-3.5 w-3.5" />
+								{m.visitVibeCnRepo()}
+							</Button>
+						</div>
+					</div>
+				</DialogContent>
+			</Dialog>
 		</div>
 	)
 }
