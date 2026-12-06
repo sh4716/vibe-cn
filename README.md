@@ -14,11 +14,45 @@
 
 <p align="center">
   <a href="./README.en.md">Upstream English README</a> ·
+  <a href="#界面预览">界面预览</a> ·
   <a href="#核心增强对比">功能对比</a> ·
   <a href="#内置模型与引擎">模型说明</a> ·
   <a href="#从源码构建与打包">从源码构建</a> ·
   <a href="#开源协议与致谢">开源致谢</a>
 </p>
+
+---
+
+## 界面预览
+
+### 1. 中文方言离线转写 + 多人说话人分离（FireRedASR2-AED + Reverb v1 + 3D-Speaker）
+<p align="center">
+  <img width="760" alt="中文转写与多人说话人分离效果" src="./design/screenshots/preview-diarization.png" />
+</p>
+
+### 2. 双引擎三大内置模型一键切换 + 国内镜像源（hf-mirror.com）
+<p align="center">
+  <img width="760" alt="内置模型切换与国内镜像设置" src="./design/screenshots/preview-models.png" />
+</p>
+
+### 3. 内置 `yt-dlp`，直接粘贴 B 站等视频链接离线转文字
+<p align="center">
+  <img width="760" alt="粘贴 B 站链接直接离线转写" src="./design/screenshots/preview-link-ytdlp.png" />
+</p>
+
+### 4. 局域网纯中文手机扫码传录音（同 Wi-Fi 秒开，零外网中继）
+<table>
+  <tr>
+    <td align="center" width="66%">
+      <img alt="电脑端局域网配对二维码" src="./design/screenshots/preview-phone-pair.png" /><br />
+      <sub>电脑端开启局域网接收并生成二维码</sub>
+    </td>
+    <td align="center" width="34%">
+      <img alt="手机端局域网中文网页实拍" src="./design/screenshots/preview-phone-mobile.jpg" /><br />
+      <sub>手机扫码即开纯中文网页，零外网流量</sub>
+    </td>
+  </tr>
+</table>
 
 ---
 
