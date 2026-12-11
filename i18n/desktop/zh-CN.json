@@ -824,9 +824,9 @@
 	"downloadingVadShort": "正在下载 Silero VAD 模型…",
 	"upstreamProject": "上游原版 Vibe",
 	"supportModalTitle": "支持项目与关注更新",
-	"supportModalIntro": "Vibe-CN 中文方言双引擎便携版由公众号「离线工具箱」基于开源项目 thewh1teagle/vibe（MIT 协议）深度本地化改造与维护，新增中文 20+ 方言引擎、全引擎离线说话人分离、局域网中文手机扫码传录音与国内镜像。",
-	"supportModalWechatTitle": "微信公众号：离线工具箱",
-	"supportModalWechatDesc": "微信扫码关注「离线工具箱」，获取 Vibe-CN 后续更新、使用教程与更多精选离线本地工具。",
+	"supportModalIntro": "Vibe-CN 中文方言双引擎便携版由公众号「老沈折腾记」基于开源项目 thewh1teagle/vibe（MIT 协议）深度本地化改造与维护，新增中文 20+ 方言引擎、全引擎离线说话人分离、局域网中文手机扫码传录音与国内镜像。",
+	"supportModalWechatTitle": "微信公众号：老沈折腾记",
+	"supportModalWechatDesc": "微信扫码关注「老沈折腾记」，获取 Vibe-CN 后续更新、使用教程与更多精选离线本地工具。",
 	"supportModalUpstreamNote": "核心桌面框架源自开源作者 thewh1teagle/vibe（MIT License），衷心感谢原作者的无私开源。",
 	"supportUpstreamAuthor": "支持上游原作者",
 	"visitVibeCnRepo": "访问 Vibe-CN 源码"

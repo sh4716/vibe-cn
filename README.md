@@ -178,6 +178,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\package-cn-portabl
 Vibe-CN 中文方言便携版由微信公众号 **「老沈折腾记」** 基于 MIT 开源项目 `thewh1teagle/vibe` 持续本地化维护。欢迎微信扫码关注，获取后续版本更新、完整教程与更多精选离线本地工具：
 
 <p align="center">
-  <img width="200px" alt="离线工具箱公众号二维码" src="./design/wechat-qr.jpg" />
+  <img width="200px" alt="老沈折腾记公众号二维码" src="./design/wechat-qr.jpg" />
 </p>
 
