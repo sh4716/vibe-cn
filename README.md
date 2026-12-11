@@ -25,7 +25,7 @@
 
 ## 界面预览
 
-### 1. 中文方言离线转写 + 多人说话人分离（FireRedASR2-AED + Reverb v1 + 3D-Speaker）
+### 1. 中文方言离线转写 + 多人说话人分离（FireRedASR2-AED + Pyannote 3.0 + 3D-Speaker）
 <p align="center">
   <img width="760" alt="中文转写与多人说话人分离效果" src="./design/screenshots/preview-diarization.png" />
 </p>
@@ -74,7 +74,7 @@
 |---|---|---|
 | **离线推理引擎** | 仅 `whisper.cpp` / GGUF | **`sherpa-onnx` C-API + `whisper.cpp` 双引擎并存**，零 Python 依赖 |
 | **中文与方言识别** | 依赖 Whisper（方言易幻觉/重复） | 默认内置 **FireRedASR2-AED（2026 小红书开源）** + CT-Transformer 离线标点，支持普通话及 20+ 中国方言；另内置 **SenseVoiceSmall** 与 **Whisper Small** |
-| **离线说话人分离** | 仅 Whisper 引擎支持（Nemotron） | **全引擎支持**：`sherpa-onnx` 引擎集成 **Reverb Diarization v1 + 阿里 3D-Speaker CAM++ 中文声纹**，快节奏双人/多人通话按说话人轮次拆段并标注 `说话人 1 / 说话人 2` |
+| **离线说话人分离** | 仅 Whisper 引擎支持（Nemotron） | **全引擎支持**：`sherpa-onnx` 引擎集成 **Pyannote 3.0（MIT）+ 阿里 3D-Speaker CAM++ 中文声纹**，快节奏双人/多人通话按说话人轮次拆段并标注 `说话人 1 / 说话人 2` |
 | **手机扫码传录音** | 跳转海外英文 GitHub Pages + 海外中继 | **彻底重构为本地局域网 HTTP 服务 + 内置纯中文手机网页**，同 Wi-Fi 秒开，零外网流量，自动避开代理 TUN 虚拟网卡并兼容微信扫码提示 |
 | **视频链接转写** | 首次需连 GitHub 下载 `yt-dlp` | **便携包直接内置 `yt-dlp.exe`**，粘贴 B 站、微博、播客、YouTube 等链接开箱即用 |
 | **简繁与中文界面** | 易输出繁体中文、部分未汉化 | 823 项完整简体中文界面；默认开启 **OpenCC 强制输出简体中文**（自动识别模式下不误改日文汉字） |
@@ -90,7 +90,7 @@
 
 1. **FireRedASR2-AED（默认主力 · 2026 小红书开源，Apache-2.0）**
    - 覆盖普通话、川渝/粤/吴/东北/河南/闽南等 20+ 中国方言口音及中英混说；
-   - 搭配 `silero_vad.onnx` + `CT-Transformer` 离线标点 + `Reverb v1 / 3D-Speaker CAM++` 说话人分离；
+   - 搭配 `silero_vad.onnx` + `CT-Transformer` 离线标点 + `Pyannote 3.0 / 3D-Speaker CAM++` 说话人分离；
    - 不挑显卡，普通 4 核 CPU 即可稳定运行。
 2. **SenseVoiceSmall（极速轻量 · 阿里通义开源，Apache-2.0）**
    - 228 MB，纯 CPU 极速出稿，支持中 / 粤 / 英 / 日 / 韩，自带标点与数字规整（ITN），同样支持离线说话人分离。
@@ -109,7 +109,7 @@
 
 ## 关键代码目录说明
 
-- [desktop/src-tauri/src/sherpa.rs](desktop/src-tauri/src/sherpa.rs)：原生 `sherpa-onnx` v2.0.3 C-API 动态库封装（FireRedASR2 / SenseVoice / Silero VAD / CT-Transformer 标点 / Reverb + 3D-Speaker 离线说话人分离）
+- [desktop/src-tauri/src/sherpa.rs](desktop/src-tauri/src/sherpa.rs)：原生 `sherpa-onnx` v2.0.3 C-API 动态库封装（FireRedASR2 / SenseVoice / Silero VAD / CT-Transformer 标点 / Pyannote 3.0 + 3D-Speaker 离线说话人分离）
 - [desktop/src-tauri/src/handoff/lan.rs](desktop/src-tauri/src/handoff/lan.rs) & [phone_ui.html](desktop/src-tauri/src/handoff/phone_ui.html)：内嵌局域网 HTTP 接收服务与自包含纯中文手机端页面
 - [desktop/src-tauri/src/portable.rs](desktop/src-tauri/src/portable.rs)：Windows 绿色便携模式路径重定向、显卡探测与首启自动选模
 - [desktop/src-tauri/src/zh_convert.rs](desktop/src-tauri/src/zh_convert.rs) & `zh_data/`：内置 OpenCC 词典繁转简与日语保护
@@ -166,9 +166,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\package-cn-portabl
 
 - **上游桌面应用**：[thewh1teagle/vibe](https://github.com/thewh1teagle/vibe)（MIT）
 - **离线推理引擎**：[k2-fsa/sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)（Apache-2.0）、[ggml-org/whisper.cpp](https://github.com/ggml-org/whisper.cpp)（MIT）
-- **语音识别模型**：小红书 [FireRedASR2-AED](https://github.com/FireRedTeam/FireRedASR2S)（Apache-2.0）、阿里通义 [SenseVoice](https://github.com/FunAudioLLM/SenseVoice)（Apache-2.0）、OpenAI [Whisper](https://github.com/openai/whisper)（MIT）
-- **说话人分离、VAD 与标点**：Rev.ai [Reverb Diarization v1](https://huggingface.co/Revai/reverb-diarization-v1)（Apache-2.0）、阿里 [3D-Speaker CAM++](https://github.com/modelscope/3D-Speaker)（Apache-2.0）、FunASR CT-Transformer（MIT）、Silero VAD（MIT）、NVIDIA Nemotron Diarization（OpenMDW-1.1）
-- **工具与词典**：[OpenCC](https://github.com/BYVoid/OpenCC)（Apache-2.0）、[yt-dlp](https://github.com/yt-dlp/yt-dlp)（Unlicense）、[FFmpeg](https://ffmpeg.org/)
+- **语音识别模型**：小红书 [FireRedASR2-AED](https://github.com/FireRedTeam/FireRedASR2S)（Apache-2.0）、阿里通义 [SenseVoiceSmall](https://github.com/FunAudioLLM/SenseVoice)（FunASR Model License v1.1）、OpenAI [Whisper](https://github.com/openai/whisper)（MIT）
+- **说话人分离、VAD 与标点**：CNRS / pyannote [pyannote-segmentation-3.0](https://huggingface.co/pyannote/segmentation-3.0)（MIT）、阿里 [3D-Speaker CAM++](https://github.com/modelscope/3D-Speaker)（Apache-2.0）、FunASR CT-Transformer（Apache-2.0）、Silero VAD（MIT）、NVIDIA Nemotron Diarization（OpenMDW-1.1）
+- **工具与词典**：[OpenCC](https://github.com/BYVoid/OpenCC)（Apache-2.0）、[yt-dlp](https://github.com/yt-dlp/yt-dlp)（Unlicense）、[FFmpeg](https://ffmpeg.org/)（BtbN LGPL 构建，LGPL-3.0）
+- 完整第三方协议清单见 [THIRD_PARTY_LICENSES.txt](./THIRD_PARTY_LICENSES.txt)。
 
 ---
 

@@ -1,0 +1,138 @@
+================================================================================
+Vibe-CN Third-Party Open-Source & Model Licenses Notice
+================================================================================
+
+This notice documents the licenses, copyrights, and source links of all
+third-party software, runtimes, fonts, and AI models included in the Vibe-CN
+source repository and/or the Windows x64 Dual-Engine Portable distribution.
+
+--------------------------------------------------------------------------------
+1. Core Desktop Application & Whisper Sidecar
+--------------------------------------------------------------------------------
+- Vibe (upstream): https://github.com/thewh1teagle/vibe
+  License: MIT License
+  Copyright (c) 2024 thewh1teagle
+  (Full MIT text is provided in LICENSE / LICENSE-Vibe-MIT.txt)
+
+- whisper.cpp & ggml (embedded in vibe-server.exe):
+  https://github.com/ggml-org/whisper.cpp
+  License: MIT License
+  Copyright (c) 2023-2026 The ggml authors
+
+--------------------------------------------------------------------------------
+2. Native ONNX Inference Runtime (sherpa-onnx & ONNX Runtime)
+--------------------------------------------------------------------------------
+- sherpa-onnx v2.0.3 (sherpa-onnx-c-api.dll):
+  https://github.com/k2-fsa/sherpa-onnx
+  License: Apache License 2.0
+  Copyright (c) Xiaomi Corporation / k2-fsa contributors
+
+- ONNX Runtime (onnxruntime.dll, onnxruntime_providers_shared.dll):
+  https://github.com/microsoft/onnxruntime
+  License: MIT License
+  Copyright (c) Microsoft Corporation
+
+--------------------------------------------------------------------------------
+3. Bundled Offline AI Models (ASR, Punctuation, VAD & Speaker Diarization)
+--------------------------------------------------------------------------------
+- FireRedASR2-AED (encoder.int8.onnx, decoder.int8.onnx, tokens.txt):
+  https://github.com/FireRedTeam/FireRedASR2S
+  https://www.modelscope.cn/models/FireRedTeam/FireRedASR2-AED
+  License: Apache License 2.0
+  Copyright (c) Xiaohongshu FireRedTeam
+
+- SenseVoiceSmall (model.int8.onnx, tokens.txt):
+  https://github.com/FunAudioLLM/SenseVoice
+  https://www.modelscope.cn/models/iic/SenseVoiceSmall
+  License: FunASR Model Open Source License Agreement v1.1
+  Copyright (c) 2023-2028 Alibaba Group (FunAudioLLM / FunASR)
+  Note: Model name "SenseVoiceSmall" and Alibaba FunAudioLLM / FunASR
+  attribution are preserved in accordance with Section 2.2 of the FunASR
+  Model Open Source License Agreement v1.1:
+  https://github.com/modelscope/FunASR/blob/main/MODEL_LICENSE
+
+- OpenAI Whisper Small (ggml-small.bin):
+  https://github.com/openai/whisper
+  License: MIT License
+  Copyright (c) 2022 OpenAI
+
+- pyannote-segmentation-3.0 (pyannote-segmentation-3-0.onnx):
+  https://huggingface.co/pyannote/segmentation-3.0
+  License: MIT License
+  Copyright (c) 2022 CNRS (Hervé Bredin / pyannote)
+
+- Alibaba 3D-Speaker CAM++ Chinese Speaker Embedding
+  (3dspeaker_campplus_zh.onnx / speech_campplus_sv_zh-cn_16k-common):
+  https://github.com/modelscope/3D-Speaker
+  https://www.modelscope.cn/models/iic/speech_campplus_sv_zh-cn_16k-common
+  License: Apache License 2.0
+  Copyright (c) Alibaba Group / ModelScope 3D-Speaker authors
+
+- FunASR CT-Transformer Offline Punctuation (model.int8.onnx):
+  https://github.com/modelscope/FunASR
+  https://www.modelscope.cn/models/iic/punc_ct-transformer_zh-cn-common-vocab272727-pytorch
+  License: Apache License 2.0
+  Copyright (c) Alibaba DAMO Academy / FunASR authors
+
+- Silero VAD (silero_vad.onnx & ggml-silero-v6.2.0.bin):
+  https://github.com/snakers4/silero-vad
+  License: MIT License
+  Copyright (c) 2020-2026 Silero Team
+
+- NVIDIA Nemotron-3-Diarization (nemotron-3-diarization-Q8_0.gguf):
+  https://huggingface.co/nvidia/Nemotron-3-Diarization
+  License: OpenMDW-1.1 (Linux Foundation Open Model Distribution Witness v1.1)
+  Full license text: https://openmdw.ai/licenses/OpenMDW-1.1
+  Copyright (c) NVIDIA Corporation
+  Notice: Distributed as-is without warranty; copyright and origin notices
+  retained pursuant to OpenMDW-1.1.
+
+--------------------------------------------------------------------------------
+4. Media, Conversion, Dictionaries, Runtime & Packaging Utilities
+--------------------------------------------------------------------------------
+- FFmpeg (ffmpeg.exe, LGPL v3.0 static build by BtbN — no --enable-gpl,
+  no --enable-nonfree; invoked strictly as a standalone CLI subprocess):
+  Build source: https://github.com/BtbN/FFmpeg-Builds
+  Upstream source: https://ffmpeg.org/download.html
+  License: GNU Lesser General Public License (LGPL) version 3.0
+  Full LGPL-3.0 text: https://www.gnu.org/licenses/lgpl-3.0.txt
+  Users may freely replace ffmpeg.exe in the application folder with any
+  compatible FFmpeg build.
+
+- yt-dlp (yt-dlp.exe):
+  https://github.com/yt-dlp/yt-dlp
+  License: The Unlicense (Public Domain)
+
+- OpenCC Simplified/Traditional Conversion Dictionaries
+  (TSCharacters.txt, TSPhrases.txt):
+  https://github.com/BYVoid/OpenCC
+  License: Apache License 2.0
+  Copyright (c) 2010-2024 Carbo Kuo (BYVoid)
+
+- 7-Zip Self-Extracting Archive Stub (7z.sfx, used only by the .exe SFX):
+  https://www.7-zip.org/
+  License: GNU Lesser General Public License (LGPL) version 2.1 or later
+  Copyright (c) 1999-2026 Igor Pavlov
+  Note: 7z.sfx contains only 7z/LZMA2 decompression code (no proprietary UnRAR).
+
+- Microsoft Visual C++ Redistributable Runtime DLLs
+  (vcruntime140.dll, vcruntime140_1.dll, msvcp140.dll, msvcp140_1.dll,
+  msvcp140_2.dll, concrt140.dll):
+  Redistributed as Visual Studio Redistributable Code in accordance with the
+  Microsoft Visual Studio Build Tools License Terms.
+
+- Bundled UI Fonts:
+  * Inter: SIL Open Font License 1.1 (https://rsms.me/inter/)
+  * Rubik: SIL Open Font License 1.1 (https://fonts.google.com/specimen/Rubik)
+
+--------------------------------------------------------------------------------
+5. Summary of Standard Permissive License Texts
+--------------------------------------------------------------------------------
+- MIT License: https://opensource.org/licenses/MIT (full text in LICENSE)
+- Apache License 2.0: https://www.apache.org/licenses/LICENSE-2.0
+- OpenMDW-1.1: https://openmdw.ai/licenses/OpenMDW-1.1
+- GNU LGPL v3.0: https://www.gnu.org/licenses/lgpl-3.0.txt
+- GNU LGPL v2.1: https://www.gnu.org/licenses/old-licenses/lgpl-2.1.txt
+- The Unlicense: https://unlicense.org/
+- SIL OFL 1.1: https://scripts.sil.org/OFL
+================================================================================

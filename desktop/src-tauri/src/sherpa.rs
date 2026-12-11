@@ -1039,7 +1039,9 @@ struct AudioChunk {
     speaker: Option<i32>,
 }
 
-/// Filter micro-blips, renumber speakers in chronological order of first appearance (0, 1, 2, ...),
+/// Filter micro-blips, drop short backchannel turns heavily subsumed by another speaker's
+/// overlapping mono-channel turn (prevents duplicate transcription of the dominant speaker),
+/// renumber speakers in chronological order of first appearance (0, 1, 2, ...),
 /// and merge adjacent same-speaker turns separated by a brief pause so ASR + punctuation get full context.
 fn normalize_diarized_turns(raw: &[DiarizedTurn]) -> Vec<DiarizedTurn> {
     if raw.is_empty() {
@@ -1047,34 +1049,56 @@ fn normalize_diarized_turns(raw: &[DiarizedTurn]) -> Vec<DiarizedTurn> {
     }
     let filtered: Vec<DiarizedTurn> = raw
         .iter()
-        .filter(|t| t.end_sec > t.start_sec && (t.end_sec - t.start_sec) >= 0.20)
+        .filter(|t| t.end_sec > t.start_sec && (t.end_sec - t.start_sec) >= 0.25)
         .cloned()
         .collect();
     let source = if filtered.is_empty() { raw } else { &filtered[..] };
 
+    // Remove short turns that are mostly overlapped by an earlier, longer turn of another speaker.
+    let mut non_subsumed: Vec<DiarizedTurn> = Vec::with_capacity(source.len());
+    for turn in source {
+        let dur = (turn.end_sec - turn.start_sec).max(1e-6);
+        let subsumed = non_subsumed.iter().any(|prev| {
+            if prev.speaker == turn.speaker {
+                return false;
+            }
+            let prev_dur = prev.end_sec - prev.start_sec;
+            let overlap = (turn.end_sec.min(prev.end_sec) - turn.start_sec.max(prev.start_sec)).max(0.0);
+            dur < 2.5 && prev_dur > dur && (overlap / dur) >= 0.65
+        });
+        if !subsumed {
+            non_subsumed.push(turn.clone());
+        }
+    }
+
     let mut speaker_map: std::collections::HashMap<i32, i32> = std::collections::HashMap::new();
     let mut next_id = 0i32;
-    let mut merged: Vec<DiarizedTurn> = Vec::with_capacity(source.len());
+    let mut merged: Vec<DiarizedTurn> = Vec::with_capacity(non_subsumed.len());
 
-    for turn in source {
+    for mut turn in non_subsumed {
         let mapped = *speaker_map.entry(turn.speaker).or_insert_with(|| {
             let id = next_id;
             next_id += 1;
             id
         });
+        turn.speaker = mapped;
         if let Some(last) = merged.last_mut() {
             let gap = turn.start_sec - last.end_sec;
             let combined_dur = turn.end_sec.max(last.end_sec) - last.start_sec;
-            if last.speaker == mapped && gap <= 0.60 && combined_dur <= 22.0 {
+            if last.speaker == mapped && gap <= 0.65 && combined_dur <= 22.0 {
                 last.end_sec = last.end_sec.max(turn.end_sec);
                 continue;
             }
+            // Trim minor handoff overlap between consecutive different speakers so boundary words aren't duplicated.
+            if last.speaker != mapped && turn.start_sec < last.end_sec {
+                let mid = ((last.end_sec + turn.start_sec) * 0.5).clamp(last.start_sec, turn.end_sec);
+                if mid - last.start_sec >= 0.20 && turn.end_sec - mid >= 0.20 {
+                    last.end_sec = mid;
+                    turn.start_sec = mid;
+                }
+            }
         }
-        merged.push(DiarizedTurn {
-            start_sec: turn.start_sec,
-            end_sec: turn.end_sec,
-            speaker: mapped,
-        });
+        merged.push(turn);
     }
     merged
 }
@@ -1469,7 +1493,6 @@ fn resolve_diarize_models(manifest: &SherpaModelManifest, manifest_path: &Path) 
     let models_dir = manifest_path.parent()?;
     let diarize_dir = models_dir.join("sherpa").join("diarize");
     let seg_candidates = [
-        diarize_dir.join("reverb-diarization-v1.onnx"),
         diarize_dir.join("pyannote-segmentation-3-0.onnx"),
         diarize_dir.join("model.onnx"),
     ];
@@ -1505,7 +1528,7 @@ fn create_diarizer(api: &SherpaApi, seg_model: &Path, emb_model: &Path, num_thre
         },
         clustering: SherpaOnnxFastClusteringConfig {
             num_clusters: -1,
-            threshold: 0.78,
+            threshold: 0.80,
             compute_confidence: 0,
         },
         min_duration_on: 0.25,
@@ -1753,17 +1776,17 @@ mod tests {
     fn normalizes_diarized_turns_chronologically_and_merges_brief_same_speaker_gaps() {
         let raw = vec![
             DiarizedTurn { start_sec: 0.25, end_sec: 1.00, speaker: 3 },
-            DiarizedTurn { start_sec: 1.05, end_sec: 1.15, speaker: 2 }, // < 0.20s blip -> filtered
-            DiarizedTurn { start_sec: 1.20, end_sec: 2.50, speaker: 1 },
-            DiarizedTurn { start_sec: 2.80, end_sec: 5.00, speaker: 1 }, // same speaker, gap 0.30s -> merged
-            DiarizedTurn { start_sec: 5.20, end_sec: 7.00, speaker: 3 },
+            DiarizedTurn { start_sec: 1.05, end_sec: 1.15, speaker: 2 }, // < 0.25s blip -> filtered
+            DiarizedTurn { start_sec: 1.20, end_sec: 5.00, speaker: 1 },
+            DiarizedTurn { start_sec: 2.00, end_sec: 2.80, speaker: 3 }, // short overlap inside spk 1 -> dropped
+            DiarizedTurn { start_sec: 5.30, end_sec: 7.00, speaker: 1 }, // same speaker, gap 0.30s -> merged
+            DiarizedTurn { start_sec: 6.80, end_sec: 9.00, speaker: 3 }, // brief handoff overlap -> trimmed at midpoint 6.90
         ];
         let norm = normalize_diarized_turns(&raw);
         assert_eq!(norm.len(), 3);
-        // First speaker (raw 3) becomes 0; second speaker (raw 1) becomes 1.
         assert_eq!(norm[0], DiarizedTurn { start_sec: 0.25, end_sec: 1.00, speaker: 0 });
-        assert_eq!(norm[1], DiarizedTurn { start_sec: 1.20, end_sec: 5.00, speaker: 1 });
-        assert_eq!(norm[2], DiarizedTurn { start_sec: 5.20, end_sec: 7.00, speaker: 0 });
+        assert_eq!(norm[1], DiarizedTurn { start_sec: 1.20, end_sec: 6.90, speaker: 1 });
+        assert_eq!(norm[2], DiarizedTurn { start_sec: 6.90, end_sec: 9.00, speaker: 0 });
     }
 
     #[test]

@@ -61,6 +61,12 @@ if ($YtdlpSha -ne $YtdlpExpectedSha) {
 }
 Write-Host "  OK yt-dlp.exe ($([math]::Round((Get-Item $YtdlpExe).Length / 1MB, 1)) MB)"
 
+$FfVer = (& $FfmpegExe -version 2>&1 | Select-Object -First 4) -join "`n"
+if ($FfVer -match '--enable-gpl|--enable-nonfree') {
+    throw "Compliance guardrail: ffmpeg.exe must be an LGPL build (no --enable-gpl or --enable-nonfree)."
+}
+Write-Host "  OK LGPL ffmpeg.exe ($([math]::Round((Get-Item $FfmpegExe).Length / 1MB, 1)) MB)"
+
 $ExpectedGgmlModels = @(
     @{ Name = "ggml-small.bin"; Sha = "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b" },
     @{ Name = "ggml-silero-v6.2.0.bin"; Sha = "2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987" },
@@ -79,7 +85,7 @@ $FireRedSrc = Join-Path $SherpaCache "sherpa-onnx-fire-red-asr2-zh_en-int8-2026-
 $SenseVoiceSrc = Join-Path $SherpaCache "sensevoice-int8-2024"
 $VadSrc = Join-Path $SherpaCache "vad\silero_vad.onnx"
 $PunctSrc = Join-Path $SherpaCache "sherpa-onnx-punct-ct-transformer-zh-en-vocab272727-2024-04-12-int8\model.int8.onnx"
-$DiarSegSrc = Join-Path $SherpaCache "diarize\sherpa-onnx-reverb-diarization-v1\model.onnx"
+$DiarSegSrc = Join-Path $SherpaCache "diarize\sherpa-onnx-pyannote-segmentation-3-0\model.onnx"
 $DiarEmbSrc = Join-Path $SherpaCache "diarize\3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx"
 
 foreach ($f in @(
@@ -145,7 +151,7 @@ Copy-Item (Join-Path $SenseVoiceSrc "tokens.txt") (Join-Path $BundleDir "models\
 
 Copy-Item $VadSrc (Join-Path $BundleDir "models\sherpa\vad\silero_vad.onnx") -Force
 Copy-Item $PunctSrc (Join-Path $BundleDir "models\sherpa\punct-ct-transformer\model.int8.onnx") -Force
-Copy-Item $DiarSegSrc (Join-Path $BundleDir "models\sherpa\diarize\reverb-diarization-v1.onnx") -Force
+Copy-Item $DiarSegSrc (Join-Path $BundleDir "models\sherpa\diarize\pyannote-segmentation-3-0.onnx") -Force
 Copy-Item $DiarEmbSrc (Join-Path $BundleDir "models\sherpa\diarize\3dspeaker_campplus_zh.onnx") -Force
 
 $Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
@@ -161,7 +167,7 @@ $FireRedManifest = @'
   "tokens": "sherpa/firered-asr2-aed/tokens.txt",
   "vad": "sherpa/vad/silero_vad.onnx",
   "punctuation": "sherpa/punct-ct-transformer/model.int8.onnx",
-  "diarize_segmentation": "sherpa/diarize/reverb-diarization-v1.onnx",
+  "diarize_segmentation": "sherpa/diarize/pyannote-segmentation-3-0.onnx",
   "diarize_embedding": "sherpa/diarize/3dspeaker_campplus_zh.onnx",
   "languages": ["zh", "en"],
   "num_threads": 0
@@ -178,7 +184,7 @@ $SenseVoiceManifest = @'
   "model": "sherpa/sensevoice-small/model.int8.onnx",
   "tokens": "sherpa/sensevoice-small/tokens.txt",
   "vad": "sherpa/vad/silero_vad.onnx",
-  "diarize_segmentation": "sherpa/diarize/reverb-diarization-v1.onnx",
+  "diarize_segmentation": "sherpa/diarize/pyannote-segmentation-3-0.onnx",
   "diarize_embedding": "sherpa/diarize/3dspeaker_campplus_zh.onnx",
   "use_itn": true,
   "default_language": "zh",
@@ -198,6 +204,7 @@ Set-Content -Path (Join-Path $BundleDir "portable.flag") -Encoding UTF8 -Value @
 )
 
 Copy-Item (Join-Path $Repo "LICENSE") (Join-Path $BundleDir "LICENSE-Vibe-MIT.txt") -Force
+Copy-Item (Join-Path $Repo "THIRD_PARTY_LICENSES.txt") (Join-Path $BundleDir "THIRD_PARTY_LICENSES.txt") -Force
 Copy-Item (Join-Path $Repo "README.md") (Join-Path $BundleDir "使用说明.md") -Force
 
 if (Test-Path $LangPackDir) { Remove-Item -Recurse -Force $LangPackDir }
