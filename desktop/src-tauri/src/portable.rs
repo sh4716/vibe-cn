@@ -294,9 +294,67 @@ fn is_helper_model_filename(name: &str) -> bool {
         "ggml-silero-v6.2.0.bin"
             | "nemotron-3-diarization-q8_0.gguf"
             | "nemotron-3-diarization-f32.gguf"
+            | "diar_streaming_sortformer_4spk-v2.q8_0.gguf"
             | "wespeaker_en_voxceleb_cam++.onnx"
             | "segmentation-3.0.onnx"
     )
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct InstalledModelEntry {
+    pub name: String,
+    pub path: String,
+    pub valid: bool,
+    pub reason: Option<String>,
+}
+
+/// List every transcription model across `dirs`, deduplicated by lowercase filename so earlier
+/// directories (e.g. the user's writable models folder) win over read-only bundled directories.
+/// Doing directory enumeration and validation in Rust avoids `tauri-plugin-fs` scope rejections
+/// on macOS `.app/Contents/Resources/models` and App Translocation paths.
+pub fn list_installed_models_in_dirs(dirs: &[PathBuf]) -> Vec<InstalledModelEntry> {
+    let mut seen_names = std::collections::HashSet::<String>::new();
+    let mut result = Vec::new();
+    for dir in dirs {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            continue;
+        };
+        let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+        paths.sort();
+        for path in paths {
+            if !path.is_file() {
+                continue;
+            }
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            if is_helper_model_filename(name) {
+                continue;
+            }
+            let is_weight_ext = path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| {
+                ext.eq_ignore_ascii_case("bin")
+                    || ext.eq_ignore_ascii_case("gguf")
+                    || ext.eq_ignore_ascii_case("sherpa")
+            });
+            if !is_weight_ext {
+                continue;
+            }
+            if !seen_names.insert(name.to_ascii_lowercase()) {
+                continue;
+            }
+            let (valid, reason) = match crate::cmd::download::validate_model_file(&path) {
+                Ok(()) => (true, None),
+                Err(err) => (false, Some(err.to_string())),
+            };
+            result.push(InstalledModelEntry {
+                name: name.to_string(),
+                path: path.to_string_lossy().to_string(),
+                valid,
+                reason,
+            });
+        }
+    }
+    result
 }
 
 fn is_valid_transcription_model(path: &Path) -> bool {
@@ -568,6 +626,32 @@ pub fn get_bundled_models_folder(app_handle: AppHandle) -> Option<PathBuf> {
 }
 
 #[tauri::command]
+pub fn list_installed_models_cmd(
+    app_handle: AppHandle,
+    folder: Option<String>,
+) -> CommandResult<Vec<InstalledModelEntry>> {
+    let mut dirs = Vec::new();
+    if let Some(custom) = folder.filter(|s| !s.trim().is_empty()) {
+        dirs.push(PathBuf::from(custom));
+    } else if let Ok(user_dir) = crate::cmd::app::get_models_folder(app_handle.clone()) {
+        dirs.push(user_dir);
+    }
+    if let Some(bundled) = bundled_models_dir(&app_handle) {
+        let already_present = dirs.iter().any(|existing| {
+            existing == &bundled
+                || std::fs::canonicalize(existing)
+                    .ok()
+                    .zip(std::fs::canonicalize(&bundled).ok())
+                    .is_some_and(|(a, b)| a == b)
+        });
+        if !already_present {
+            dirs.push(bundled);
+        }
+    }
+    Ok(list_installed_models_in_dirs(&dirs))
+}
+
+#[tauri::command]
 pub fn resolve_helper_model_path_cmd(app_handle: AppHandle, filename: String) -> CommandResult<PathBuf> {
     if filename.is_empty()
         || filename.contains('/')
@@ -800,6 +884,18 @@ mod tests {
             resolve_helper_model_path_in(&user_dir, Some(&bundled_dir), "ggml-silero-v6.2.0.bin"),
             user_dir.join("ggml-silero-v6.2.0.bin")
         );
+
+        // Rust-side listing discovers bundled models even when user_dir has none, skips helpers,
+        // and lets user_dir override duplicate filenames.
+        let listed = list_installed_models_in_dirs(&dirs);
+        let listed_names: Vec<&str> = listed.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(listed_names, vec![FIRERED_MODEL_FILENAME, CPU_MODEL_FILENAME]);
+        assert!(listed.iter().all(|m| m.valid));
+
+        write_dummy_ggml(&user_dir.join(CPU_MODEL_FILENAME));
+        let listed_override = list_installed_models_in_dirs(&dirs);
+        let small = listed_override.iter().find(|m| m.name == CPU_MODEL_FILENAME).unwrap();
+        assert_eq!(small.path, user_dir.join(CPU_MODEL_FILENAME).to_string_lossy());
 
         std::fs::remove_dir_all(&user_dir).unwrap();
         std::fs::remove_dir_all(&bundled_dir).unwrap();

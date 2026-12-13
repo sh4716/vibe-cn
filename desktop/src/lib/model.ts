@@ -118,6 +118,15 @@ export function isHelperModelFile(filename: string) {
 
 /** Every transcription model across the active and bundled folders, with corrupt ones flagged rather than hidden. */
 export async function listInstalledModels(folder?: string): Promise<InstalledModel[]> {
+	// Prefer backend Rust enumeration so macOS `.app/Contents/Resources/models` and App Translocation
+	// paths never hit `tauri-plugin-fs` scope restrictions.
+	try {
+		const fromBackend = await invoke<InstalledModel[]>('list_installed_models_cmd', { folder: folder ?? null })
+		if (Array.isArray(fromBackend)) return fromBackend
+	} catch {
+		// Fallback for browser mock runtime / unit test stubs that do not implement `list_installed_models_cmd`.
+	}
+
 	const modelsFolder = folder ?? (await getModelsFolder())
 	const bundledFolder = await getBundledModelsFolder()
 	const normalizeDir = (dir: string) => dir.replace(/[\\/]+$/, '').toLowerCase()
@@ -146,15 +155,20 @@ export async function listInstalledModels(folder?: string): Promise<InstalledMod
 }
 
 /**
- * Whether a file the app depends on is usable. Weights are validated against their magic bytes —
- * which now includes the diarization model, a GGUF since it moved off ONNX Runtime. Anything else
- * (the legacy ONNX embedding/segmentation pair, yt-dlp) has no magic, so existence is all we have.
+ * Whether a file the app depends on is usable. Weights are validated directly by the Rust backend
+ * (`check_model_files`, which checks existence, size, and GGML/GGUF/sherpa structure without relying
+ * on `tauri-plugin-fs` scope rules on macOS bundle paths).
  */
 export async function isModelFileUsable(path: string) {
-	if (!(await fsExt.exists(path))) return false
-	if (!isModelFile(path)) return true
-	const [check] = await checkModelFiles([path])
-	return check?.valid ?? true
+	if (isModelFile(path)) {
+		const [check] = await checkModelFiles([path])
+		return check?.valid ?? false
+	}
+	try {
+		return await fsExt.exists(path)
+	} catch {
+		return false
+	}
 }
 
 interface DownloadModelOptions {

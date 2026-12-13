@@ -131,6 +131,7 @@ async fn main() -> Result<()> {
             cmd::config::get_config_path,
             portable::is_portable_mode,
             portable::get_bundled_models_folder,
+            portable::list_installed_models_cmd,
             portable::resolve_helper_model_path_cmd,
             portable::select_recommended_model,
             cmd::skill::install_agent_skill,

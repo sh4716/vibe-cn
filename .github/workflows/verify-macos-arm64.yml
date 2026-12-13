@@ -87,6 +87,7 @@ jobs:
 
           CFG_FILE="$CFG_DIR/app_config.json"
           test -f "$CFG_FILE" || { echo "ERROR: app_config.json not created!" >&2; exit 1; }
+          cp -f "$CFG_DIR"/vibe*.log /tmp/verify-out/ 2>/dev/null || true
           cat "$CFG_FILE" | tee /tmp/verify-out/published-app-config.json
 
           python3 - "$CFG_FILE" <<'PY'

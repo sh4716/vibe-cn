@@ -3,7 +3,7 @@ name: Build macOS CN Dual-Engine Offline Bundles
 on:
   push:
     tags:
-      - "v*-macos*"
+      - "v[0-9]*-macos*"
   workflow_dispatch:
     inputs:
       release_tag:

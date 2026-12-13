@@ -76,6 +76,14 @@
 					"requireLiteralLeadingDot": false
 				},
 				{
+					"path": "/**",
+					"requireLiteralLeadingDot": false
+				},
+				{
+					"path": "$RESOURCE/**",
+					"requireLiteralLeadingDot": false
+				},
+				{
 					"path": "$HOME/**",
 					"requireLiteralLeadingDot": false
 				},
