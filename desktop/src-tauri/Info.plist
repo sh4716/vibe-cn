@@ -8,5 +8,7 @@
     <string>This app requires system audio access to record your device's audio output.</string>
     <key>NSSystemExtensionUsageDescription</key>
     <string>This app requires system extension access to capture audio output.</string>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>Vibe uses your local Wi-Fi network so your phone can scan the QR code and send recordings directly to this Mac for offline transcription.</string>
 </dict>
 </plist>

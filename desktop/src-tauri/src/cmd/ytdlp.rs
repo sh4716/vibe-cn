@@ -190,12 +190,19 @@ fn resolve_ytdlp_path(app_handle: &AppHandle) -> Option<PathBuf> {
             return Some(in_data);
         }
     }
-    // 2. Bundled copy beside Vibe.exe (survives resetting data/).
+    // 2. Bundled copy beside the executable (or inside macOS Contents/Resources).
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
             let beside_exe = dir.join(name);
             if beside_exe.is_file() {
                 return Some(beside_exe);
+            }
+            #[cfg(target_os = "macos")]
+            {
+                let in_resources = dir.join("../Resources").join(name);
+                if in_resources.is_file() {
+                    return Some(in_resources);
+                }
             }
         }
     }
@@ -221,7 +228,7 @@ pub async fn download_audio(app_handle: AppHandle, url: String, out_path: String
     let out_path = validate_out_path(&out_path, &get_vibe_temp_folder())?;
     let out_path = out_path.to_string_lossy().to_string();
     let path = resolve_ytdlp_path(&app_handle)
-        .ok_or_else(|| eyre!("未找到 yt-dlp 组件，请先在设置中安装或将 yt-dlp.exe 放入软件目录"))?;
+        .ok_or_else(|| eyre!("未找到 yt-dlp 组件，请先在设置中安装或将 yt-dlp 放入软件目录"))?;
     tracing::debug!("path is {}", path.display());
     let ffmpeg_path = {
         let found = get_ffmpeg_path();
@@ -234,15 +241,16 @@ pub async fn download_audio(app_handle: AppHandle, url: String, out_path: String
         }
     };
 
-    // Set permission
+    // Set execute bit only when missing so read-only app bundles (macOS App Translocation / DMG) still work.
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let meta = std::fs::metadata(path.clone())?;
+        let meta = std::fs::metadata(&path)?;
         let mut perm = meta.permissions();
-        // chmod +x
-        perm.set_mode(0o755);
-        std::fs::set_permissions(path.clone(), perm)?;
+        if (perm.mode() & 0o111) == 0 {
+            perm.set_mode(0o755);
+            std::fs::set_permissions(&path, perm)?;
+        }
     }
 
     let mut cmd = std::process::Command::new(path);

@@ -64,6 +64,87 @@ pub fn is_portable() -> bool {
     portable_root().is_some()
 }
 
+/// Directory containing read-only pre-bundled models shipped with the app bundle, if any.
+///
+/// - On Windows portable builds this is `<exe_dir>/models` (same as `default_models_dir`).
+/// - On macOS `.app` bundles this is `Vibe.app/Contents/Resources/models`, kept separate from the
+///   writable user `~/Library/Application Support/...` directory so the app works reliably even
+///   under Gatekeeper App Translocation or a read-only `/Applications` mount.
+pub fn bundled_models_dir(app: &AppHandle) -> Option<PathBuf> {
+    if let Some(root) = portable_root() {
+        let dir = root.join("models");
+        if dir.is_dir() {
+            return Some(dir);
+        }
+    }
+    if let Ok(res_dir) = app.path().resource_dir() {
+        let dir = res_dir.join("models");
+        if dir.is_dir() {
+            return Some(dir);
+        }
+    }
+    #[cfg(target_os = "macos")]
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(exe_dir) = exe.parent() {
+            let dir = exe_dir.join("../Resources/models");
+            if dir.is_dir() {
+                return Some(dir);
+            }
+        }
+    }
+    None
+}
+
+pub fn has_bundled_models(app: &AppHandle) -> bool {
+    bundled_models_dir(app).is_some()
+}
+
+/// All model directories that should be scanned for installed models:
+/// 1. The user's active writable models folder (`get_models_folder`).
+/// 2. The read-only bundled models directory (`bundled_models_dir`), if distinct.
+pub fn all_model_dirs(app: &AppHandle) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Ok(user_dir) = crate::cmd::app::get_models_folder(app.clone()) {
+        dirs.push(user_dir);
+    }
+    if let Some(bundled) = bundled_models_dir(app) {
+        let already_present = dirs.iter().any(|existing| {
+            existing == &bundled
+                || std::fs::canonicalize(existing)
+                    .ok()
+                    .zip(std::fs::canonicalize(&bundled).ok())
+                    .is_some_and(|(a, b)| a == b)
+        });
+        if !already_present {
+            dirs.push(bundled);
+        }
+    }
+    dirs
+}
+
+/// Resolve a helper model (`ggml-silero-v6.2.0.bin`, `nemotron-3-diarization-Q8_0.gguf`, etc.):
+/// prefer a valid copy in the user's writable models folder, otherwise fall back to the read-only
+/// bundled models folder, and if missing everywhere return the writable path so downloads land safely.
+pub fn resolve_helper_model_path_in(user_dir: &Path, bundled_dir: Option<&Path>, filename: &str) -> PathBuf {
+    let user_candidate = user_dir.join(filename);
+    if user_candidate.is_file() && crate::cmd::download::validate_model_file(&user_candidate).is_ok() {
+        return user_candidate;
+    }
+    if let Some(bundled) = bundled_dir {
+        let bundled_candidate = bundled.join(filename);
+        if bundled_candidate.is_file() && crate::cmd::download::validate_model_file(&bundled_candidate).is_ok() {
+            return bundled_candidate;
+        }
+    }
+    user_candidate
+}
+
+pub fn resolve_helper_model_path(app: &AppHandle, filename: &str) -> Result<PathBuf> {
+    let user_dir = crate::cmd::app::get_models_folder(app.clone()).map_err(|e| eyre::eyre!("{e:#}"))?;
+    let bundled = bundled_models_dir(app);
+    Ok(resolve_helper_model_path_in(&user_dir, bundled.as_deref(), filename))
+}
+
 pub fn config_dir(app: &AppHandle) -> Result<PathBuf> {
     if let Some(root) = portable_root() {
         return Ok(root.join("data"));
@@ -282,18 +363,71 @@ pub fn select_best_model_in_dir(models_dir: &Path, prefer_gpu_model: bool) -> Op
     others.into_iter().next()
 }
 
-/// If a saved portable model path moved to a new drive/directory, relocate it inside `models_dir`.
-pub fn relocate_model_path(saved_path: &str, models_dir: &Path) -> Option<PathBuf> {
+/// Select the best valid transcription model across one or more model directories.
+pub fn select_best_model_in_dirs(dirs: &[PathBuf], prefer_gpu_model: bool) -> Option<PathBuf> {
+    let preferred: &[&str] = if prefer_gpu_model {
+        &[
+            FIRERED_MODEL_FILENAME,
+            SENSEVOICE_MODEL_FILENAME,
+            GPU_MODEL_FILENAME,
+            "whisper-large-v3-turbo.bin",
+            CPU_MODEL_FILENAME,
+            "whisper-small.bin",
+        ]
+    } else {
+        &[
+            FIRERED_MODEL_FILENAME,
+            SENSEVOICE_MODEL_FILENAME,
+            CPU_MODEL_FILENAME,
+            "whisper-small.bin",
+            GPU_MODEL_FILENAME,
+            "whisper-large-v3-turbo.bin",
+        ]
+    };
+    for name in preferred {
+        for dir in dirs {
+            let candidate = dir.join(name);
+            if is_valid_transcription_model(&candidate) {
+                return Some(candidate);
+            }
+        }
+    }
+    let mut others: Vec<PathBuf> = Vec::new();
+    for dir in dirs {
+        if let Ok(entries) = std::fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if is_valid_transcription_model(&path) {
+                    others.push(path);
+                }
+            }
+        }
+    }
+    others.sort();
+    others.into_iter().next()
+}
+
+/// If a saved model path moved (e.g. portable folder moved to a new drive, or macOS `Vibe.app`
+/// moved from Downloads / App Translocation into `/Applications`), relocate it across `dirs`.
+pub fn relocate_model_path_in_dirs(saved_path: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
     let existing = Path::new(saved_path);
     if is_valid_transcription_model(existing) {
         return Some(existing.to_path_buf());
     }
     let file_name = existing.file_name()?;
-    let candidate = models_dir.join(file_name);
-    if is_valid_transcription_model(&candidate) {
-        return Some(candidate);
+    for dir in dirs {
+        let candidate = dir.join(file_name);
+        if is_valid_transcription_model(&candidate) {
+            return Some(candidate);
+        }
     }
     None
+}
+
+/// If a saved portable model path moved to a new drive/directory, relocate it inside `models_dir`.
+#[allow(dead_code)]
+pub fn relocate_model_path(saved_path: &str, models_dir: &Path) -> Option<PathBuf> {
+    relocate_model_path_in_dirs(saved_path, &[models_dir.to_path_buf()])
 }
 
 /// Detect hardware capability using `vibe-server devices` + DXGI VRAM metadata.
@@ -343,14 +477,15 @@ pub fn bootstrap_defaults(app: &AppHandle) {
         changed = true;
     }
 
-    if let Ok(models_dir) = default_models_dir(app) {
-        if models_dir.is_dir() {
-            // Ensure bundled models get clear Chinese labels in the model dropdown.
-            let mut names = match store.get("model.displayNames") {
-                Some(Value::Object(map)) => map,
-                _ => Map::new(),
-            };
-            let mut names_changed = false;
+    let model_dirs: Vec<PathBuf> = all_model_dirs(app).into_iter().filter(|d| d.is_dir()).collect();
+    if !model_dirs.is_empty() {
+        // Ensure bundled models get clear Chinese labels in the model dropdown across all model dirs.
+        let mut names = match store.get("model.displayNames") {
+            Some(Value::Object(map)) => map,
+            _ => Map::new(),
+        };
+        let mut names_changed = false;
+        for models_dir in &model_dirs {
             for (file, label) in [
                 (FIRERED_MODEL_FILENAME, FIRERED_MODEL_DISPLAY_NAME),
                 (SENSEVOICE_MODEL_FILENAME, SENSEVOICE_MODEL_DISPLAY_NAME),
@@ -366,7 +501,7 @@ pub fn bootstrap_defaults(app: &AppHandle) {
                     }
                 }
             }
-            if let Ok(entries) = std::fs::read_dir(&models_dir) {
+            if let Ok(entries) = std::fs::read_dir(models_dir) {
                 for entry in entries.flatten() {
                     let path = entry.path();
                     if crate::sherpa::is_sherpa_model_path(&path) {
@@ -380,35 +515,35 @@ pub fn bootstrap_defaults(app: &AppHandle) {
                     }
                 }
             }
-            if names_changed {
-                store.set("model.displayNames", Value::Object(names));
-                changed = true;
+        }
+        if names_changed {
+            store.set("model.displayNames", Value::Object(names));
+            changed = true;
+        }
+
+        // Relocate or auto-select the active model so first launch lands directly on the main UI.
+        let current = store
+            .get("model.path")
+            .and_then(|value| value.as_str().map(str::to_string))
+            .filter(|value| !value.is_empty());
+
+        let next_model = match current.as_deref() {
+            Some(saved) => relocate_model_path_in_dirs(saved, &model_dirs).or_else(|| {
+                let prefer_gpu = detect_prefer_gpu_model(app);
+                select_best_model_in_dirs(&model_dirs, prefer_gpu)
+            }),
+            None => {
+                let prefer_gpu = detect_prefer_gpu_model(app);
+                select_best_model_in_dirs(&model_dirs, prefer_gpu)
             }
+        };
 
-            // Relocate or auto-select the active model so first launch lands directly on the main UI.
-            let current = store
-                .get("model.path")
-                .and_then(|value| value.as_str().map(str::to_string))
-                .filter(|value| !value.is_empty());
-
-            let next_model = match current.as_deref() {
-                Some(saved) => relocate_model_path(saved, &models_dir).or_else(|| {
-                    let prefer_gpu = detect_prefer_gpu_model(app);
-                    select_best_model_in_dir(&models_dir, prefer_gpu)
-                }),
-                None => {
-                    let prefer_gpu = detect_prefer_gpu_model(app);
-                    select_best_model_in_dir(&models_dir, prefer_gpu)
-                }
-            };
-
-            if let Some(selected) = next_model {
-                let selected_str = selected.to_string_lossy().to_string();
-                if current.as_deref() != Some(selected_str.as_str()) {
-                    tracing::info!("portable bootstrap selected model: {}", selected_str);
-                    store.set("model.path", Value::String(selected_str));
-                    changed = true;
-                }
+        if let Some(selected) = next_model {
+            let selected_str = selected.to_string_lossy().to_string();
+            if current.as_deref() != Some(selected_str.as_str()) {
+                tracing::info!("bootstrap selected model: {}", selected_str);
+                store.set("model.path", Value::String(selected_str));
+                changed = true;
             }
         }
     }
@@ -421,16 +556,33 @@ pub fn bootstrap_defaults(app: &AppHandle) {
 }
 
 #[tauri::command]
-pub fn is_portable_mode() -> bool {
-    is_portable()
+pub fn is_portable_mode(app_handle: AppHandle) -> bool {
+    is_portable() || has_bundled_models(&app_handle)
 }
 
-/// Pick the hardware-appropriate model from the active models folder.
+#[tauri::command]
+pub fn get_bundled_models_folder(app_handle: AppHandle) -> Option<PathBuf> {
+    bundled_models_dir(&app_handle)
+}
+
+#[tauri::command]
+pub fn resolve_helper_model_path_cmd(app_handle: AppHandle, filename: String) -> CommandResult<PathBuf> {
+    if filename.is_empty()
+        || filename.contains('/')
+        || filename.contains('\\')
+        || filename.contains("..")
+    {
+        return Err(eyre::eyre!("Invalid helper model filename: {filename}").into());
+    }
+    Ok(resolve_helper_model_path(&app_handle, &filename)?)
+}
+
+/// Pick the hardware-appropriate model from the active and bundled models folders.
 #[tauri::command]
 pub async fn select_recommended_model(app_handle: AppHandle) -> CommandResult<Option<String>> {
-    let models_folder = crate::cmd::app::get_models_folder(app_handle.clone())?;
+    let dirs = all_model_dirs(&app_handle);
     let prefer_gpu = detect_prefer_gpu_model(&app_handle);
-    Ok(select_best_model_in_dir(&models_folder, prefer_gpu).map(|path| path.to_string_lossy().to_string()))
+    Ok(select_best_model_in_dirs(&dirs, prefer_gpu).map(|path| path.to_string_lossy().to_string()))
 }
 
 #[cfg(test)]
@@ -591,5 +743,63 @@ mod tests {
         let relocated = relocate_model_path(r"X:\OldDrive\Vibe-CN\models\ggml-small.bin", &dir);
         assert_eq!(relocated, Some(dir.join(CPU_MODEL_FILENAME)));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn selects_and_relocates_across_writable_user_and_readonly_bundled_dirs() {
+        let user_dir = scratch("macos-user");
+        let bundled_dir = scratch("macos-bundled");
+        write_dummy_ggml(&bundled_dir.join(CPU_MODEL_FILENAME));
+
+        let assets = bundled_dir.join("sherpa").join("fr");
+        std::fs::create_dir_all(&assets).unwrap();
+        std::fs::write(assets.join("encoder.int8.onnx"), b"enc").unwrap();
+        std::fs::write(assets.join("decoder.int8.onnx"), b"dec").unwrap();
+        std::fs::write(assets.join("tokens.txt"), b"a 0\n").unwrap();
+        std::fs::write(
+            bundled_dir.join(FIRERED_MODEL_FILENAME),
+            r#"{
+                "version": 1,
+                "id": "firered-asr2-aed-zh",
+                "name": "FireRedASR2-AED",
+                "engine": "fire_red_asr",
+                "encoder": "sherpa/fr/encoder.int8.onnx",
+                "decoder": "sherpa/fr/decoder.int8.onnx",
+                "tokens": "sherpa/fr/tokens.txt"
+            }"#,
+        )
+        .unwrap();
+
+        let dirs = vec![user_dir.clone(), bundled_dir.clone()];
+        assert_eq!(
+            select_best_model_in_dirs(&dirs, false),
+            Some(bundled_dir.join(FIRERED_MODEL_FILENAME))
+        );
+        // Simulate macOS app moved from AppTranslocation to /Applications/Vibe.app
+        let relocated = relocate_model_path_in_dirs(
+            "/private/var/folders/xx/AppTranslocation/Vibe.app/Contents/Resources/models/firered-asr2-aed-zh.sherpa",
+            &dirs,
+        );
+        assert_eq!(relocated, Some(bundled_dir.join(FIRERED_MODEL_FILENAME)));
+
+        // Helper model falls back to bundled dir when absent in user dir, prefers user override, and
+        // targets user dir when missing everywhere (safe for read-only .app bundles).
+        write_dummy_ggml(&bundled_dir.join("ggml-silero-v6.2.0.bin"));
+        assert_eq!(
+            resolve_helper_model_path_in(&user_dir, Some(&bundled_dir), "ggml-silero-v6.2.0.bin"),
+            bundled_dir.join("ggml-silero-v6.2.0.bin")
+        );
+        assert_eq!(
+            resolve_helper_model_path_in(&user_dir, Some(&bundled_dir), "missing-helper.gguf"),
+            user_dir.join("missing-helper.gguf")
+        );
+        write_dummy_ggml(&user_dir.join("ggml-silero-v6.2.0.bin"));
+        assert_eq!(
+            resolve_helper_model_path_in(&user_dir, Some(&bundled_dir), "ggml-silero-v6.2.0.bin"),
+            user_dir.join("ggml-silero-v6.2.0.bin")
+        );
+
+        std::fs::remove_dir_all(&user_dir).unwrap();
+        std::fs::remove_dir_all(&bundled_dir).unwrap();
     }
 }

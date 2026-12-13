@@ -12,7 +12,7 @@ import { dictationSession } from '~/lib/dictation-session'
 import { discardRecording, parseRecordError, RECORD_EVENTS, recordingState, stopRecording, type RecordFinishEvent } from '~/lib/recorder'
 import { readConfig, usePersisted } from '~/lib/config-store'
 import { createClient, fillPrompt } from '~/lib/ai'
-import { withoutUnsupportedOptions } from '~/lib/model'
+import { resolveHelperModelPath, withoutUnsupportedOptions } from '~/lib/model'
 import { isUserError } from '~/lib/server-errors'
 import * as transcript from '~/lib/transcript'
 import { usePreferenceProvider } from '~/providers/preference'
@@ -223,11 +223,11 @@ export function HotkeyProvider({ children }: { children: ReactNode }) {
 					unloadTimeoutMinutes: preferenceRef.current.unloadTimeoutMinutes,
 				})
 				const requiresVad = preferenceRef.current.modelMetadata?.capabilities.requires_vad ?? false
-				const modelsFolder = requiresVad ? await invoke<string>('get_models_folder') : null
+				const vadModel = requiresVad ? await resolveHelperModelPath(config.vadModelFilename) : null
 				const options = {
 					path,
 					...withoutUnsupportedOptions(preferenceRef.current.modelOptions, preferenceRef.current.modelMetadata?.capabilities),
-					...(requiresVad ? { vad_model: `${modelsFolder}/${config.vadModelFilename}` } : {}),
+					...(vadModel ? { vad_model: vadModel } : {}),
 					force_simplified_chinese: preferenceRef.current.forceSimplifiedChinese,
 				}
 				const startedAt = performance.now()

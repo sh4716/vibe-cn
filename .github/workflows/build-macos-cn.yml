@@ -1,0 +1,413 @@
+name: Build macOS CN Dual-Engine Offline Bundles
+
+on:
+  push:
+    tags:
+      - "v*-macos*"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag to publish macOS DMGs under (e.g. v3.4.0-cn.5-macos)"
+        required: false
+        default: "v3.4.0-cn.5-macos"
+        type: string
+
+permissions:
+  contents: write
+
+env:
+  MACOSX_DEPLOYMENT_TARGET: "12.0"
+  FFMPEG_VERSION: "n7.1.1"
+  SHERPA_VERSION: "v2.0.3"
+  YTDLP_VERSION: "2026.12.12"
+
+jobs:
+  create-release:
+    name: Prepare GitHub Release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create or update release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
+          name: Vibe-CN v3.4.0 macOS 双引擎离线版 (Intel + Apple Silicon)
+          draft: false
+          prerelease: false
+
+  build-macos:
+    name: Build macOS (${{ matrix.arch_name }})
+    needs: create-release
+    runs-on: macos-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch_name: arm64
+            target: aarch64-apple-darwin
+            sherpa_arch: arm64
+            server_arch: arm64
+            ffmpeg_arch: arm64
+          - arch_name: x64
+            target: x86_64-apple-darwin
+            sherpa_arch: x64
+            server_arch: amd64
+            ffmpeg_arch: x86_64
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          package_json_file: desktop/package.json
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: desktop/pnpm-lock.yaml
+
+      - name: Install Rust stable with macOS targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          key: macos-cn-${{ matrix.target }}
+
+      - name: Install frontend dependencies & verify TypeScript / Vitest
+        working-directory: ./desktop
+        run: |
+          pnpm install
+          pnpm i18n:generate
+          pnpm exec tsc --noEmit
+          pnpm test -- --run
+
+      - name: Cache pure-LGPL FFmpeg (${{ matrix.ffmpeg_arch }})
+        id: cache-ffmpeg
+        uses: actions/cache@v4
+        with:
+          path: .cache/ffmpeg-${{ matrix.ffmpeg_arch }}
+          key: macos-ffmpeg-lgpl-${{ env.FFMPEG_VERSION }}-${{ matrix.ffmpeg_arch }}-v1
+
+      - name: Build pure-LGPL FFmpeg for ${{ matrix.ffmpeg_arch }} (macOS 12.0+)
+        if: steps.cache-ffmpeg.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p .cache/ffmpeg-${{ matrix.ffmpeg_arch }} /tmp/ffmpeg-build
+          if [[ "${{ matrix.ffmpeg_arch }}" == "x86_64" ]]; then
+            brew install nasm
+          fi
+          curl -fSL "https://github.com/FFmpeg/FFmpeg/archive/refs/tags/${FFMPEG_VERSION}.tar.gz" -o /tmp/ffmpeg.tar.gz
+          tar -xzf /tmp/ffmpeg.tar.gz -C /tmp/ffmpeg-build
+          cd /tmp/ffmpeg-build/FFmpeg-${FFMPEG_VERSION}
+          EXTRA_CROSS=()
+          if [[ "${{ matrix.ffmpeg_arch }}" == "x86_64" && "$(uname -m)" == "arm64" ]]; then
+            EXTRA_CROSS+=(--enable-cross-compile)
+          fi
+          ./configure \
+            --enable-version3 \
+            --disable-gpl \
+            --disable-nonfree \
+            --disable-doc \
+            --disable-debug \
+            --disable-ffplay \
+            --disable-ffprobe \
+            --disable-autodetect \
+            --enable-zlib \
+            --enable-bzlib \
+            --enable-iconv \
+            --enable-audiotoolbox \
+            --enable-videotoolbox \
+            --arch="${{ matrix.ffmpeg_arch }}" \
+            --target-os=darwin \
+            --cc="clang -arch ${{ matrix.ffmpeg_arch }}" \
+            --cxx="clang++ -arch ${{ matrix.ffmpeg_arch }}" \
+            --ld="clang -arch ${{ matrix.ffmpeg_arch }}" \
+            --extra-cflags="-arch ${{ matrix.ffmpeg_arch }} -mmacosx-version-min=12.0 -O2" \
+            --extra-ldflags="-arch ${{ matrix.ffmpeg_arch }} -mmacosx-version-min=12.0" \
+            "${EXTRA_CROSS[@]}"
+          make -j"$(sysctl -n hw.ncpu)" ffmpeg
+          cp ffmpeg "$GITHUB_WORKSPACE/.cache/ffmpeg-${{ matrix.ffmpeg_arch }}/ffmpeg"
+          chmod 755 "$GITHUB_WORKSPACE/.cache/ffmpeg-${{ matrix.ffmpeg_arch }}/ffmpeg"
+          file "$GITHUB_WORKSPACE/.cache/ffmpeg-${{ matrix.ffmpeg_arch }}/ffmpeg"
+          otool -L "$GITHUB_WORKSPACE/.cache/ffmpeg-${{ matrix.ffmpeg_arch }}/ffmpeg"
+
+      - name: Install sidecars (vibe-server + pure-LGPL ffmpeg)
+        run: |
+          set -euo pipefail
+          SERVER_VER="$(tr -d '[:space:]' < .server-version)"
+          mkdir -p desktop/src-tauri/binaries
+          curl -fSL \
+            "https://github.com/thewh1teagle/vibe/releases/download/server-${SERVER_VER}/vibe-server-darwin-${{ matrix.server_arch }}" \
+            -o "desktop/src-tauri/binaries/vibe-server-${{ matrix.target }}"
+          chmod 755 "desktop/src-tauri/binaries/vibe-server-${{ matrix.target }}"
+          cp ".cache/ffmpeg-${{ matrix.ffmpeg_arch }}/ffmpeg" "desktop/src-tauri/binaries/ffmpeg-${{ matrix.target }}"
+          chmod 755 "desktop/src-tauri/binaries/ffmpeg-${{ matrix.target }}"
+          ls -lh desktop/src-tauri/binaries/
+
+      - name: Cache offline AI models & tools
+        id: cache-models
+        uses: actions/cache@v4
+        with:
+          path: .cache/cn-assets/models
+          key: vibe-cn-offline-models-v2
+
+      - name: Download & verify offline AI models, yt-dlp_macos & sherpa-onnx (${{ matrix.sherpa_arch }})
+        run: |
+          set -euo pipefail
+          ASSETS="$GITHUB_WORKSPACE/.cache/cn-assets"
+          MODELS="$ASSETS/models"
+          mkdir -p "$MODELS/firered" "$MODELS/sensevoice" "$MODELS/vad" "$MODELS/punct" "$MODELS/diarize" "$ASSETS/sherpa-lib-${{ matrix.arch_name }}"
+
+          download_and_check() {
+            local url="$1"
+            local out="$2"
+            local expected="$3"
+            if [[ -f "$out" ]]; then
+              local cur
+              cur="$(shasum -a 256 "$out" | awk '{print tolower($1)}')"
+              if [[ "$cur" == "$expected" ]]; then
+                echo "  [cached] $(basename "$out")"
+                return 0
+              fi
+            fi
+            echo "  [download] $(basename "$out") <- $url"
+            curl -fSL --retry 3 --retry-delay 3 "$url" -o "$out.part"
+            local got
+            got="$(shasum -a 256 "$out.part" | awk '{print tolower($1)}')"
+            if [[ "$got" != "$expected" ]]; then
+              echo "SHA-256 mismatch for $out: got $got expected $expected" >&2
+              rm -f "$out.part"
+              exit 1
+            fi
+            mv -f "$out.part" "$out"
+          }
+
+          # Whisper Small, Silero VAD (GGML), Nemotron 3 Diarization
+          download_and_check \
+            "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin" \
+            "$MODELS/ggml-small.bin" \
+            "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b"
+          download_and_check \
+            "https://huggingface.co/ggml-org/whisper-vad/resolve/main/ggml-silero-v6.2.0.bin" \
+            "$MODELS/ggml-silero-v6.2.0.bin" \
+            "2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987"
+          download_and_check \
+            "https://huggingface.co/vibe-app/nemotron-3-diarization-gguf/resolve/main/nemotron-3-diarization-Q8_0.gguf" \
+            "$MODELS/nemotron-3-diarization-Q8_0.gguf" \
+            "a25f026847d765c8661fd5095c73a0e5f20d310dcb8249c654e3828592a2fc73"
+
+          # SenseVoiceSmall int8 (2024-07-17)
+          download_and_check \
+            "https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/main/model.int8.onnx" \
+            "$MODELS/sensevoice/model.int8.onnx" \
+            "c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51"
+          download_and_check \
+            "https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/main/tokens.txt" \
+            "$MODELS/sensevoice/tokens.txt" \
+            "f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc"
+
+          # Silero VAD ONNX & 3D-Speaker CAM++ Chinese Speaker Embedding
+          download_and_check \
+            "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx" \
+            "$MODELS/vad/silero_vad.onnx" \
+            "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6"
+          download_and_check \
+            "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx" \
+            "$MODELS/diarize/3dspeaker_campplus_zh.onnx" \
+            "e6af4d4c444f3dab01d991bb9b7d5af98eb979e329f6c8880a19d5553561ed25"
+
+          # FireRedASR2-AED int8 archive
+          if [[ ! -f "$MODELS/firered/encoder.int8.onnx" || ! -f "$MODELS/firered/decoder.int8.onnx" || ! -f "$MODELS/firered/tokens.txt" ]]; then
+            echo "  [download] FireRedASR2-AED int8 archive"
+            curl -fSL --retry 3 --retry-delay 3 \
+              "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-fire-red-asr2-zh_en-int8-2026-02-26.tar.bz2" \
+              -o /tmp/firered.tar.bz2
+            tar -xjf /tmp/firered.tar.bz2 -C /tmp
+            cp -f /tmp/sherpa-onnx-fire-red-asr2-zh_en-int8-2026-02-26/encoder.int8.onnx "$MODELS/firered/encoder.int8.onnx"
+            cp -f /tmp/sherpa-onnx-fire-red-asr2-zh_en-int8-2026-02-26/decoder.int8.onnx "$MODELS/firered/decoder.int8.onnx"
+            cp -f /tmp/sherpa-onnx-fire-red-asr2-zh_en-int8-2026-02-26/tokens.txt "$MODELS/firered/tokens.txt"
+            rm -rf /tmp/firered.tar.bz2 /tmp/sherpa-onnx-fire-red-asr2-zh_en-int8-2026-02-26
+          fi
+
+          # CT-Transformer Chinese punctuation archive
+          if [[ ! -f "$MODELS/punct/model.int8.onnx" ]]; then
+            echo "  [download] CT-Transformer punctuation int8 archive"
+            curl -fSL --retry 3 --retry-delay 3 \
+              "https://github.com/k2-fsa/sherpa-onnx/releases/download/punctuation-models/sherpa-onnx-punct-ct-transformer-zh-en-vocab272727-2024-04-12-int8.tar.bz2" \
+              -o /tmp/punct.tar.bz2
+            tar -xjf /tmp/punct.tar.bz2 -C /tmp
+            cp -f /tmp/sherpa-onnx-punct-ct-transformer-zh-en-vocab272727-2024-04-12-int8/model.int8.onnx "$MODELS/punct/model.int8.onnx"
+            rm -rf /tmp/punct.tar.bz2 /tmp/sherpa-onnx-punct-ct-transformer-zh-en-vocab272727-2024-04-12-int8
+          fi
+
+          # MIT Pyannote 3.0 speaker segmentation archive
+          if [[ ! -f "$MODELS/diarize/pyannote-segmentation-3-0.onnx" ]]; then
+            echo "  [download] MIT pyannote-segmentation-3-0 archive"
+            curl -fSL --retry 3 --retry-delay 3 \
+              "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2" \
+              -o /tmp/pyannote.tar.bz2
+            tar -xjf /tmp/pyannote.tar.bz2 -C /tmp
+            cp -f /tmp/sherpa-onnx-pyannote-segmentation-3-0/model.onnx "$MODELS/diarize/pyannote-segmentation-3-0.onnx"
+            rm -rf /tmp/pyannote.tar.bz2 /tmp/sherpa-onnx-pyannote-segmentation-3-0
+          fi
+
+          # Official yt-dlp_macos verified against release SHA2-256SUMS
+          echo "  [download] yt-dlp_macos (${YTDLP_VERSION})"
+          curl -fSL --retry 3 "https://github.com/yt-dlp/yt-dlp/releases/download/${YTDLP_VERSION}/SHA2-256SUMS" -o /tmp/ytdlp-sums.txt
+          YTDLP_SHA="$(awk '$2 == "yt-dlp_macos" { print tolower($1) }' /tmp/ytdlp-sums.txt)"
+          test -n "$YTDLP_SHA"
+          download_and_check \
+            "https://github.com/yt-dlp/yt-dlp/releases/download/${YTDLP_VERSION}/yt-dlp_macos" \
+            "$ASSETS/yt-dlp_macos" \
+            "$YTDLP_SHA"
+          chmod 755 "$ASSETS/yt-dlp_macos"
+
+          # sherpa-onnx v2.0.3 macOS shared libraries (exact target arch)
+          echo "  [download] sherpa-onnx ${SHERPA_VERSION} osx-${{ matrix.sherpa_arch }} shared libs"
+          curl -fSL --retry 3 \
+            "https://github.com/k2-fsa/sherpa-onnx/releases/download/${SHERPA_VERSION}/sherpa-onnx-${SHERPA_VERSION}-osx-${{ matrix.sherpa_arch }}-shared-no-tts-lib.tar.bz2" \
+            -o /tmp/sherpa-lib.tar.bz2
+          rm -rf /tmp/sherpa-extract && mkdir -p /tmp/sherpa-extract
+          tar -xjf /tmp/sherpa-lib.tar.bz2 -C /tmp/sherpa-extract
+          find /tmp/sherpa-extract -type f -name 'lib*.dylib' -exec cp -f {} "$ASSETS/sherpa-lib-${{ matrix.arch_name }}/" \;
+          ls -lh "$ASSETS/sherpa-lib-${{ matrix.arch_name }}/"
+          rm -rf /tmp/sherpa-lib.tar.bz2 /tmp/sherpa-extract
+
+      - name: Run Rust unit tests (${{ matrix.target }})
+        run: |
+          set -euo pipefail
+          if [[ "${{ matrix.arch_name }}" == "arm64" ]]; then
+            cargo test --manifest-path desktop/src-tauri/Cargo.toml --target "${{ matrix.target }}"
+          else
+            # Compile x86_64 test binary; run sherpa/portable tests under Rosetta 2 when available.
+            cargo test --manifest-path desktop/src-tauri/Cargo.toml --target "${{ matrix.target }}" --no-run
+            if arch -x86_64 /usr/bin/true 2>/dev/null; then
+              arch -x86_64 cargo test --manifest-path desktop/src-tauri/Cargo.toml --target "${{ matrix.target }}" sherpa::tests::
+              arch -x86_64 cargo test --manifest-path desktop/src-tauri/Cargo.toml --target "${{ matrix.target }}" portable::tests::
+            fi
+          fi
+
+      - name: Build Tauri macOS .app (${{ matrix.target }})
+        working-directory: ./desktop
+        run: |
+          pnpm exec tauri build \
+            --target "${{ matrix.target }}" \
+            --bundles app \
+            --config '{"bundle":{"createUpdaterArtifacts":false}}'
+
+      - name: Assemble, patch dylibs, ad-hoc sign & create DMG
+        run: |
+          set -euo pipefail
+          bash scripts/package-macos-cn.sh \
+            "${{ matrix.arch_name }}" \
+            "${{ matrix.target }}" \
+            "$GITHUB_WORKSPACE/.cache/cn-assets" \
+            "$GITHUB_WORKSPACE/dist-macos"
+
+      - name: Live runtime smoke test (FireRedASR2 + Pyannote 3.0 diarization & SenseVoiceSmall)
+        run: |
+          set -euo pipefail
+          APP_BUNDLE="$GITHUB_WORKSPACE/dist-macos/staging-${{ matrix.arch_name }}/dmg-root/Vibe.app"
+          TEST_BIN="$(cargo test --manifest-path desktop/src-tauri/Cargo.toml --target "${{ matrix.target }}" --no-run --message-format=json \
+            | python3 -c 'import sys,json; bins=[json.loads(l)["executable"] for l in sys.stdin if l.startswith("{") and json.loads(l).get("executable") and json.loads(l).get("target",{}).get("name")=="vibe"]; print(bins[-1])')"
+          echo "Using compiled test binary: $TEST_BIN"
+
+          RUN_PREFIX=()
+          if [[ "${{ matrix.arch_name }}" == "x64" && "$(uname -m)" == "arm64" ]]; then
+            if arch -x86_64 /usr/bin/true 2>/dev/null; then
+              RUN_PREFIX=(arch -x86_64)
+            else
+              echo "Rosetta 2 unavailable on runner; skipping live x86_64 inference smoke test."
+              exit 0
+            fi
+          fi
+
+          echo "--- Smoke Test 1: FireRedASR2-AED + Silero VAD + Punct + MIT Pyannote 3.0 Diarization ---"
+          VIBE_SHERPA_DLL_DIR="$APP_BUNDLE/Contents/Resources/sherpa" \
+          VIBE_TEST_SHERPA_MANIFEST="$APP_BUNDLE/Contents/Resources/models/firered-asr2-aed-zh.sherpa" \
+          VIBE_TEST_FFMPEG_PATH="$APP_BUNDLE/Contents/MacOS/ffmpeg" \
+          VIBE_TEST_AUDIO_PATH="$GITHUB_WORKSPACE/server/fixtures/multi.wav" \
+          VIBE_TEST_DIARIZE=1 \
+          "${RUN_PREFIX[@]}" "$TEST_BIN" sherpa::tests::live_smoke_test_sherpa_engine --ignored --exact --nocapture
+
+          echo "--- Smoke Test 2: SenseVoiceSmall (auto language) ---"
+          VIBE_SHERPA_DLL_DIR="$APP_BUNDLE/Contents/Resources/sherpa" \
+          VIBE_TEST_SHERPA_MANIFEST="$APP_BUNDLE/Contents/Resources/models/sensevoice-small.sherpa" \
+          VIBE_TEST_FFMPEG_PATH="$APP_BUNDLE/Contents/MacOS/ffmpeg" \
+          VIBE_TEST_AUDIO_PATH="$GITHUB_WORKSPACE/server/fixtures/single.wav" \
+          VIBE_TEST_LANG=auto \
+          "${RUN_PREFIX[@]}" "$TEST_BIN" sherpa::tests::live_smoke_test_sherpa_engine --ignored --exact --nocapture
+
+      - name: Upload checksum artifact for finalize job
+        uses: actions/upload-artifact@v4
+        with:
+          name: sha256-${{ matrix.arch_name }}
+          path: dist-macos/SHA256-${{ matrix.arch_name }}.txt
+
+      - name: Publish macOS DMG to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
+          name: Vibe-CN v3.4.0 macOS 双引擎离线版 (Intel + Apple Silicon)
+          files: |
+            dist-macos/Vibe-3.4.0-zh-CN-DualEngine-macOS-${{ matrix.arch_name }}.dmg
+          draft: false
+          prerelease: false
+
+  publish-checksums:
+    name: Publish SHA256SUMS-macOS.txt
+    needs: build-macos
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download per-arch checksums
+        uses: actions/download-artifact@v4
+        with:
+          path: sums
+          pattern: sha256-*
+          merge-multiple: true
+
+      - name: Combine SHA256SUMS-macOS.txt
+        run: |
+          cat sums/SHA256-arm64.txt sums/SHA256-x64.txt > SHA256SUMS-macOS.txt
+          cat SHA256SUMS-macOS.txt
+
+      - name: Update GitHub Release with SHA256SUMS and Chinese release notes
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
+          name: Vibe-CN v3.4.0 macOS 双引擎离线版 (Intel + Apple Silicon)
+          body: |
+            ## Vibe-CN v3.4.0 macOS 中文方言双引擎离线版
+
+            两个版本均为**完全离线整合包**，已内置全部模型与运行组件，打开即可使用，**无需联网下载模型、FFmpeg 或 yt-dlp**：
+            - **Apple Silicon 芯片（M1 / M2 / M3 / M4）**：下载 `Vibe-3.4.0-zh-CN-DualEngine-macOS-arm64.dmg`（Whisper 引擎支持 Metal GPU 加速）
+            - **Intel 芯片（x86_64）**：下载 `Vibe-3.4.0-zh-CN-DualEngine-macOS-x64.dmg`
+
+            ### 内置内容
+            - **FireRedASR2-AED（2026 旗舰 · 中文与 20+ 方言 · 自动标点）** — 默认模型
+            - **SenseVoiceSmall（极速 · 中/粤/英/日/韩）**
+            - **Whisper Small（全球 100 语种 · 轻量均衡）**
+            - **离线说话人分离**：Pyannote 3.0 (MIT) + 3D-Speaker CAM++ (Apache-2.0) + Nemotron 3 Diarization
+            - **离线工具链**：纯 LGPL v3.0 编译 FFmpeg + 官方 `yt-dlp_macos` + 本地局域网手机扫码中文页
+
+            ### 首次打开必看（macOS 12.0+）
+            1. 双击 `.dmg`，将 `Vibe.app` 拖入 `Applications（应用程序）`。
+            2. 由于开源个人构建未购买苹果开发者公证，若系统提示「已损坏」或「无法验证开发者」，打开「终端」执行一行命令即可放行：
+               ```bash
+               xattr -cr /Applications/Vibe.app && open /Applications/Vibe.app
+               ```
+               （也可以右键点击 `.dmg` 内的 `首次打开修复.command` → 选择「打开」一键修复。）
+
+            ---
+            由公众号 **「老沈折腾记」** 维护 · 基于上游 [thewh1teagle/vibe](https://github.com/thewh1teagle/vibe) (MIT)
+          files: |
+            SHA256SUMS-macOS.txt
+          draft: false
+          prerelease: false

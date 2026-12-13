@@ -1,5 +1,4 @@
 import { invoke } from '@tauri-apps/api/core'
-import { join } from '@tauri-apps/api/path'
 import { ask } from '@tauri-apps/plugin-dialog'
 import { useCallback } from 'react'
 import { toast } from 'sonner'
@@ -7,7 +6,7 @@ import { m } from '~/paraglide/messages.js'
 import * as config from '~/lib/config'
 import type { ModelIntegrity } from '~/lib/config'
 import { bundledHelperModel } from '~/lib/model-catalog-source'
-import { downloadErrorMessage, isModelFileUsable } from '~/lib/model'
+import { downloadErrorMessage, isModelFileUsable, resolveHelperModelPath } from '~/lib/model'
 import { usePreferenceProvider } from '~/providers/preference'
 import { useToastProvider } from '~/providers/toast'
 
@@ -29,8 +28,7 @@ export function useModelGates() {
 
 	const ensureModel = useCallback(
 		async (options: { filename: string; url: string; title: string; question: string; downloading: string; integrity?: ModelIntegrity }) => {
-			const modelsFolder = await invoke<string>('get_models_folder')
-			const modelPath = await join(modelsFolder, options.filename)
+			const modelPath = await resolveHelperModelPath(options.filename)
 			// A file that fails its integrity check does not count as installed — download it again.
 			if (await isModelFileUsable(modelPath)) return true
 

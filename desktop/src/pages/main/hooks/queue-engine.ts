@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import { m } from '~/paraglide/messages.js'
 import * as config from '~/lib/config'
+import { resolveHelperModelPath } from '~/lib/model'
 import { fatalRunError, isUserError, serverErrorCodes } from '~/lib/server-errors'
 import type { Preference } from '~/providers/preference'
 import type { QueuePause } from './queue-types'
@@ -10,11 +11,11 @@ import type { QueuePause } from './queue-types'
 /** Options shared by every file of a run (diarize / vad model paths). */
 export async function buildSharedOptions(preference: Preference) {
 	const requiresVad = preference.modelMetadata?.capabilities.requires_vad ?? false
-	const needsFolder = preference.diarizeEnabled || preference.stableTimestampsEnabled || requiresVad
-	const modelsFolder = needsFolder ? await invoke<string>('get_models_folder') : null
+	const diarizeModel = preference.diarizeEnabled ? await resolveHelperModelPath(config.diarizeModelFilename) : null
+	const vadModel = preference.stableTimestampsEnabled || requiresVad ? await resolveHelperModelPath(config.vadModelFilename) : null
 	return {
-		...(preference.diarizeEnabled ? { diarize_model: `${modelsFolder}/${config.diarizeModelFilename}` } : {}),
-		...(preference.stableTimestampsEnabled || requiresVad ? { vad_model: `${modelsFolder}/${config.vadModelFilename}` } : {}),
+		...(diarizeModel ? { diarize_model: diarizeModel } : {}),
+		...(vadModel ? { vad_model: vadModel } : {}),
 		...(preference.stableTimestampsEnabled ? { stable_timestamps: true } : {}),
 		force_simplified_chinese: preference.forceSimplifiedChinese,
 	}

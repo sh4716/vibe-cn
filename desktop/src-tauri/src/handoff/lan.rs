@@ -601,7 +601,7 @@ async fn run_lan_transcribe(
 
     if let Some(session_arc) = sherpa_session {
         let ffmpeg_path = crate::ffmpeg::recording_ffmpeg_path(app_handle)
-            .ok_or_else(|| eyre::eyre!("电脑端缺少音频解码器 (ffmpeg.exe)"))?;
+            .ok_or_else(|| eyre::eyre!("电脑端缺少音频解码器 (ffmpeg)"))?;
         let audio_buf = audio_path.to_path_buf();
         let lang_clone = lang.clone();
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<HandoffEvent>();
@@ -648,16 +648,14 @@ async fn run_lan_transcribe(
                 .ok_or_else(|| eyre::eyre!("电脑端转录引擎未就绪，请重试"))?;
             (process.client(), process.base_url())
         };
-        let models_folder = crate::cmd::app::get_models_folder(app_handle.clone())
-            .map_err(|e| eyre::eyre!("{e:#}"))?;
-        let vad_candidate = models_folder.join(VAD_MODEL_FILENAME);
+        let vad_candidate = crate::portable::resolve_helper_model_path(app_handle, VAD_MODEL_FILENAME)?;
         let vad_model = if vad_candidate.is_file() {
             Some(vad_candidate.to_string_lossy().into_owned())
         } else {
             None
         };
         let diarize_model = if diarize_enabled {
-            let cand = models_folder.join(DIARIZE_MODEL_FILENAME);
+            let cand = crate::portable::resolve_helper_model_path(app_handle, DIARIZE_MODEL_FILENAME)?;
             cand.is_file().then(|| cand.to_string_lossy().into_owned())
         } else {
             None

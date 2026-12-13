@@ -73,6 +73,24 @@ export async function getModelsFolder() {
 	return invoke<string>('get_models_folder')
 }
 
+export async function getBundledModelsFolder(): Promise<string | null> {
+	try {
+		return (await invoke<string | null>('get_bundled_models_folder')) ?? null
+	} catch {
+		return null
+	}
+}
+
+export async function resolveHelperModelPath(filename: string): Promise<string> {
+	try {
+		const resolved = await invoke<string>('resolve_helper_model_path_cmd', { filename })
+		if (resolved) return resolved
+	} catch {
+		// Fall back when running under unit test mocks that only stub `get_models_folder`.
+	}
+	return pathExt.join(await getModelsFolder(), filename)
+}
+
 /**
  * Size and magic bytes of every given file, checked by the backend. A backend failure fails open:
  * losing the check is better than hiding models the user actually has.
@@ -98,10 +116,30 @@ export function isHelperModelFile(filename: string) {
 	return HELPER_MODEL_FILENAMES.some((helper) => helper.toLowerCase() === filename.toLowerCase())
 }
 
-/** Every transcription model in the folder, with truncated or corrupt ones flagged rather than hidden. */
+/** Every transcription model across the active and bundled folders, with corrupt ones flagged rather than hidden. */
 export async function listInstalledModels(folder?: string): Promise<InstalledModel[]> {
 	const modelsFolder = folder ?? (await getModelsFolder())
-	const files = (await lsFiles(modelsFolder)).filter((entry) => isModelFile(entry.name) && !isHelperModelFile(entry.name))
+	const bundledFolder = await getBundledModelsFolder()
+	const normalizeDir = (dir: string) => dir.replace(/[\\/]+$/, '').toLowerCase()
+	const hasDistinctBundled = Boolean(bundledFolder && normalizeDir(bundledFolder) !== normalizeDir(modelsFolder))
+
+	let userEntries: NamedPath[] = []
+	try {
+		userEntries = await lsFiles(modelsFolder)
+	} catch (error) {
+		if (!hasDistinctBundled) throw error
+	}
+	const bundledEntries = hasDistinctBundled && bundledFolder ? await lsFiles(bundledFolder).catch(() => [] as NamedPath[]) : []
+
+	const seenNames = new Set<string>()
+	const files: NamedPath[] = []
+	for (const entry of [...userEntries, ...bundledEntries]) {
+		if (!isModelFile(entry.name) || isHelperModelFile(entry.name)) continue
+		const key = entry.name.toLowerCase()
+		if (seenNames.has(key)) continue
+		seenNames.add(key)
+		files.push(entry)
+	}
 	const checks = await checkModelFiles(files.map((file) => file.path))
 	const byPath = new Map(checks.map((check) => [check.path, check]))
 	return files.map((file) => ({ ...file, valid: byPath.get(file.path)?.valid ?? true, reason: byPath.get(file.path)?.reason ?? null }))

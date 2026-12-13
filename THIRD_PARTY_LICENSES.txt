@@ -4,7 +4,8 @@ Vibe-CN Third-Party Open-Source & Model Licenses Notice
 
 This notice documents the licenses, copyrights, and source links of all
 third-party software, runtimes, fonts, and AI models included in the Vibe-CN
-source repository and/or the Windows x64 Dual-Engine Portable distribution.
+source repository and/or the Windows x64 and macOS (Apple Silicon / Intel)
+Dual-Engine Offline distributions.
 
 --------------------------------------------------------------------------------
 1. Core Desktop Application & Whisper Sidecar
@@ -22,12 +23,12 @@ source repository and/or the Windows x64 Dual-Engine Portable distribution.
 --------------------------------------------------------------------------------
 2. Native ONNX Inference Runtime (sherpa-onnx & ONNX Runtime)
 --------------------------------------------------------------------------------
-- sherpa-onnx v2.0.3 (sherpa-onnx-c-api.dll):
+- sherpa-onnx v2.0.3 (sherpa-onnx-c-api.dll / libsherpa-onnx-c-api.dylib):
   https://github.com/k2-fsa/sherpa-onnx
   License: Apache License 2.0
   Copyright (c) Xiaomi Corporation / k2-fsa contributors
 
-- ONNX Runtime (onnxruntime.dll, onnxruntime_providers_shared.dll):
+- ONNX Runtime (onnxruntime.dll, onnxruntime_providers_shared.dll / libonnxruntime.*.dylib):
   https://github.com/microsoft/onnxruntime
   License: MIT License
   Copyright (c) Microsoft Corporation
@@ -90,16 +91,16 @@ source repository and/or the Windows x64 Dual-Engine Portable distribution.
 --------------------------------------------------------------------------------
 4. Media, Conversion, Dictionaries, Runtime & Packaging Utilities
 --------------------------------------------------------------------------------
-- FFmpeg (ffmpeg.exe, LGPL v3.0 static build by BtbN — no --enable-gpl,
-  no --enable-nonfree; invoked strictly as a standalone CLI subprocess):
-  Build source: https://github.com/BtbN/FFmpeg-Builds
+- FFmpeg (Windows: ffmpeg.exe LGPL v3.0 static build by BtbN; macOS: ffmpeg
+  built from official FFmpeg n7.1.1 source with --enable-version3 --disable-gpl
+  --disable-nonfree; invoked strictly as a standalone CLI subprocess):
+  Windows build source: https://github.com/BtbN/FFmpeg-Builds
   Upstream source: https://ffmpeg.org/download.html
   License: GNU Lesser General Public License (LGPL) version 3.0
   Full LGPL-3.0 text: https://www.gnu.org/licenses/lgpl-3.0.txt
-  Users may freely replace ffmpeg.exe in the application folder with any
-  compatible FFmpeg build.
+  Users may freely replace ffmpeg / ffmpeg.exe with any compatible FFmpeg build.
 
-- yt-dlp (yt-dlp.exe):
+- yt-dlp (yt-dlp.exe / yt-dlp_macos):
   https://github.com/yt-dlp/yt-dlp
   License: The Unlicense (Public Domain)
 

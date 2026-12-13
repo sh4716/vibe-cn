@@ -6,7 +6,6 @@ import { useEffect, useRef, useState } from 'react'
 import { m } from '~/paraglide/messages.js'
 import { toast } from 'sonner'
 import * as clipboard from '@tauri-apps/plugin-clipboard-manager'
-import { join } from '@tauri-apps/api/path'
 import * as config from '~/lib/config'
 import { bundledHelperModel } from '~/lib/model-catalog-source'
 import { NamedPath } from '~/lib/types'
@@ -20,7 +19,7 @@ import { useNavigate } from 'react-router-dom'
 import { writeConfigNow } from '~/lib/config-store'
 import { useStoreValue } from '~/lib/use-store-value'
 import { collectLogs, getPrettyVersion, getVersionNumber } from '~/lib/logs'
-import { isModelFileUsable, listInstalledModels, type InstalledModel, type ModelMetadata } from '~/lib/model'
+import { isModelFileUsable, listInstalledModels, resolveHelperModelPath, type InstalledModel, type ModelMetadata } from '~/lib/model'
 import { buildSkill, installSkill, type SkillTarget } from '~/lib/skill'
 
 export interface GpuDevice {
@@ -214,8 +213,7 @@ export function viewModel() {
 
 	async function ensureRequiredVad(metadata: ModelMetadata | null) {
 		if (!metadata?.capabilities.requires_vad) return true
-		const modelsFolder = await invoke<string>('get_models_folder')
-		const vadPath = await join(modelsFolder, config.vadModelFilename)
+		const vadPath = await resolveHelperModelPath(config.vadModelFilename)
 		if (await isModelFileUsable(vadPath)) return true
 
 		const confirmed = await ask(m.downloadRequiredVadQuestion(), {

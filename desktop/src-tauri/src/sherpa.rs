@@ -609,7 +609,7 @@ struct SherpaOnnxOfflineSpeakerDiarizationSegment {
 }
 
 // ============================================================================
-// Dynamic DLL binding (`sherpa-onnx-c-api.dll` on Windows)
+// Dynamic library binding (`sherpa-onnx-c-api.dll` / `.dylib` / `.so`)
 // ============================================================================
 
 type CreateOfflineRecognizerFn = unsafe extern "C" fn(*const SherpaOnnxOfflineRecognizerConfig) -> *const c_void;
@@ -769,9 +769,104 @@ fn load_api_inner(resource_dir: Option<&Path>) -> std::result::Result<SherpaApi,
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(unix)]
+fn candidate_lib_paths(resource_dir: Option<&Path>) -> Vec<PathBuf> {
+    #[cfg(target_os = "macos")]
+    const LIB_NAME: &str = "libsherpa-onnx-c-api.dylib";
+    #[cfg(not(target_os = "macos"))]
+    const LIB_NAME: &str = "libsherpa-onnx-c-api.so";
+
+    let mut candidates = Vec::new();
+    if let Ok(env_dir) = std::env::var("VIBE_SHERPA_DLL_DIR") {
+        let trimmed = env_dir.trim();
+        if !trimmed.is_empty() {
+            candidates.push(PathBuf::from(trimmed).join(LIB_NAME));
+        }
+    }
+    if let Some(res) = resource_dir {
+        candidates.push(res.join("sherpa").join(LIB_NAME));
+        candidates.push(res.join(LIB_NAME));
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            #[cfg(target_os = "macos")]
+            {
+                candidates.push(dir.join("../Resources/sherpa").join(LIB_NAME));
+                candidates.push(dir.join("../Resources").join(LIB_NAME));
+                candidates.push(dir.join("../Frameworks/sherpa").join(LIB_NAME));
+                candidates.push(dir.join("../Frameworks").join(LIB_NAME));
+            }
+            candidates.push(dir.join("sherpa").join(LIB_NAME));
+            candidates.push(dir.join(LIB_NAME));
+        }
+    }
+    candidates
+}
+
+#[cfg(unix)]
+fn load_api_inner(resource_dir: Option<&Path>) -> std::result::Result<SherpaApi, String> {
+    let candidates = candidate_lib_paths(resource_dir);
+    let lib_path = candidates.iter().find(|p| p.is_file()).cloned().ok_or_else(|| {
+        let searched = candidates
+            .iter()
+            .map(|p| p.display().to_string())
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!("未找到 sherpa-onnx 运行库。已查找路径: {searched}")
+    })?;
+
+    let lib = unsafe { libloading::Library::new(&lib_path) }
+        .map_err(|e| format!("无法加载 {}: {e}", lib_path.display()))?;
+
+    unsafe fn sym<T: Copy>(lib: &libloading::Library, name: &'static [u8]) -> std::result::Result<T, String> {
+        let symbol: libloading::Symbol<'_, T> = lib.get(name).map_err(|e| {
+            format!(
+                "sherpa-onnx 运行库缺少导出函数 {:?}: {e}",
+                std::str::from_utf8(name)
+            )
+        })?;
+        Ok(*symbol)
+    }
+
+    let api = unsafe {
+        SherpaApi {
+            create_offline_recognizer: sym(&lib, b"SherpaOnnxCreateOfflineRecognizer\0")?,
+            destroy_offline_recognizer: sym(&lib, b"SherpaOnnxDestroyOfflineRecognizer\0")?,
+            create_offline_stream: sym(&lib, b"SherpaOnnxCreateOfflineStream\0")?,
+            destroy_offline_stream: sym(&lib, b"SherpaOnnxDestroyOfflineStream\0")?,
+            accept_waveform_offline: sym(&lib, b"SherpaOnnxAcceptWaveformOffline\0")?,
+            decode_offline_stream: sym(&lib, b"SherpaOnnxDecodeOfflineStream\0")?,
+            get_offline_stream_result: sym(&lib, b"SherpaOnnxGetOfflineStreamResult\0")?,
+            destroy_offline_recognizer_result: sym(&lib, b"SherpaOnnxDestroyOfflineRecognizerResult\0")?,
+            create_vad: sym(&lib, b"SherpaOnnxCreateVoiceActivityDetector\0")?,
+            destroy_vad: sym(&lib, b"SherpaOnnxDestroyVoiceActivityDetector\0")?,
+            vad_accept_waveform: sym(&lib, b"SherpaOnnxVoiceActivityDetectorAcceptWaveform\0")?,
+            vad_empty: sym(&lib, b"SherpaOnnxVoiceActivityDetectorEmpty\0")?,
+            vad_front: sym(&lib, b"SherpaOnnxVoiceActivityDetectorFront\0")?,
+            vad_pop: sym(&lib, b"SherpaOnnxVoiceActivityDetectorPop\0")?,
+            vad_flush: sym(&lib, b"SherpaOnnxVoiceActivityDetectorFlush\0")?,
+            destroy_speech_segment: sym(&lib, b"SherpaOnnxDestroySpeechSegment\0")?,
+            create_offline_punct: sym(&lib, b"SherpaOnnxCreateOfflinePunctuation\0")?,
+            destroy_offline_punct: sym(&lib, b"SherpaOnnxDestroyOfflinePunctuation\0")?,
+            offline_punct_add: sym(&lib, b"SherpaOfflinePunctuationAddPunct\0")?,
+            offline_punct_free_text: sym(&lib, b"SherpaOfflinePunctuationFreeText\0")?,
+            create_diarizer: sym(&lib, b"SherpaOnnxCreateOfflineSpeakerDiarization\0")?,
+            destroy_diarizer: sym(&lib, b"SherpaOnnxDestroyOfflineSpeakerDiarization\0")?,
+            diarizer_process: sym(&lib, b"SherpaOnnxOfflineSpeakerDiarizationProcess\0")?,
+            diarizer_num_segments: sym(&lib, b"SherpaOnnxOfflineSpeakerDiarizationResultGetNumSegments\0")?,
+            diarizer_sort_by_start_time: sym(&lib, b"SherpaOnnxOfflineSpeakerDiarizationResultSortByStartTime\0")?,
+            diarizer_destroy_segment: sym(&lib, b"SherpaOnnxOfflineSpeakerDiarizationDestroySegment\0")?,
+            diarizer_destroy_result: sym(&lib, b"SherpaOnnxOfflineSpeakerDiarizationDestroyResult\0")?,
+        }
+    };
+    // Keep the loaded shared library resident for the lifetime of the process so function pointers stay valid.
+    std::mem::forget(lib);
+    Ok(api)
+}
+
+#[cfg(not(any(windows, unix)))]
 fn load_api_inner(_resource_dir: Option<&Path>) -> std::result::Result<SherpaApi, String> {
-    Err("sherpa-onnx native runtime is currently bundled for Windows builds only".to_string())
+    Err("sherpa-onnx native runtime is unsupported on this platform".to_string())
 }
 
 fn get_api(resource_dir: Option<&Path>) -> Result<&'static SherpaApi> {
@@ -1675,7 +1770,7 @@ pub async fn transcribe_for_app(
     abort: std::sync::Arc<AtomicBool>,
 ) -> Result<Transcript> {
     let ffmpeg_path = crate::ffmpeg::recording_ffmpeg_path(app_handle)
-        .ok_or_else(|| eyre!("未找到内置音频解码器 (ffmpeg.exe)"))?;
+        .ok_or_else(|| eyre!("未找到内置音频解码器 (ffmpeg)"))?;
     let ffmpeg_opts = read_ffmpeg_options_from_store(app_handle);
     let audio_path = PathBuf::from(&options.path);
     let lang = options.lang.clone();
@@ -1871,6 +1966,59 @@ mod tests {
         assert_eq!(samples.len(), 2);
         assert!((samples[0] - 0.5).abs() < 1e-4);
         assert!((samples[1] + 0.5).abs() < 1e-4);
+    }
+
+    #[test]
+    #[ignore = "cross-platform live smoke test requiring sherpa-onnx native library, ffmpeg, and bundled models"]
+    fn live_smoke_test_sherpa_engine() {
+        let manifest_path = std::env::var("VIBE_TEST_SHERPA_MANIFEST").expect("VIBE_TEST_SHERPA_MANIFEST");
+        let audio_path = std::env::var("VIBE_TEST_AUDIO_PATH").expect("VIBE_TEST_AUDIO_PATH");
+        let ffmpeg_path = std::env::var("VIBE_TEST_FFMPEG_PATH").expect("VIBE_TEST_FFMPEG_PATH");
+        let lang = std::env::var("VIBE_TEST_LANG").ok();
+        let diarize = std::env::var("VIBE_TEST_DIARIZE").is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+
+        let samples = convert_audio_to_pcm16k(Path::new(&ffmpeg_path), Path::new(&audio_path), false).unwrap();
+        assert!(samples.len() > 16000, "expected >1s audio, got {} samples", samples.len());
+
+        let mut session = SherpaSession::load(&manifest_path, None, Some(4)).unwrap();
+        let abort = AtomicBool::new(false);
+        let mut streamed = 0usize;
+        let transcript = session
+            .transcribe_samples(
+                &samples,
+                lang.as_deref(),
+                Some(4),
+                true,
+                diarize,
+                &abort,
+                |stage| println!("[stage] {stage}"),
+                |seg, progress| {
+                    streamed += 1;
+                    assert!(seg.stop >= seg.start);
+                    assert!((0.0..=100.0).contains(&progress));
+                    if diarize {
+                        assert!(seg.speaker.is_some(), "expected speaker label on diarized segment");
+                    }
+                },
+            )
+            .unwrap();
+
+        assert!(streamed > 0, "expected at least one streamed segment");
+        assert_eq!(streamed, transcript.segments.len());
+        let joined: String = transcript
+            .segments
+            .iter()
+            .map(|s| match s.speaker {
+                Some(spk) => format!("[{:02}:{:02} 说话人 {}] {}", s.start / 6000, (s.start / 100) % 60, spk + 1, s.text),
+                None => format!("[{:02}:{:02}] {}", s.start / 6000, (s.start / 100) % 60, s.text),
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        println!(
+            "=== LIVE SHERPA SMOKE TEST ({}, diarize={}, {}s) ===\n{}",
+            session.manifest.id, diarize, transcript.processing_time_sec, joined
+        );
+        assert!(!joined.trim().is_empty(), "transcript should not be blank");
     }
 
     #[test]

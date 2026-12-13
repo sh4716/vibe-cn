@@ -140,16 +140,32 @@ pub fn resolve_server_binary(app_handle: &tauri::AppHandle) -> Result<PathBuf> {
 }
 
 pub fn resolve_ffmpeg_path(app_handle: &tauri::AppHandle) -> Option<PathBuf> {
-    let resource_dir = app_handle.path().resource_dir().ok()?;
-
     #[cfg(target_os = "windows")]
     let binary_name = "ffmpeg.exe";
     #[cfg(not(target_os = "windows"))]
     let binary_name = "ffmpeg";
 
-    let sidecar_path = resource_dir.join(binary_name);
-    if sidecar_path.exists() {
-        return Some(sidecar_path);
+    if let Ok(resource_dir) = app_handle.path().resource_dir() {
+        let sidecar_path = resource_dir.join(binary_name);
+        if sidecar_path.is_file() {
+            return Some(sidecar_path);
+        }
+    }
+
+    if let Ok(exe_path) = std::env::current_exe() {
+        if let Some(exe_dir) = exe_path.parent() {
+            let beside_exe = exe_dir.join(binary_name);
+            if beside_exe.is_file() {
+                return Some(beside_exe);
+            }
+            #[cfg(target_os = "macos")]
+            {
+                let in_resources = exe_dir.join("../Resources").join(binary_name);
+                if in_resources.is_file() {
+                    return Some(in_resources);
+                }
+            }
+        }
     }
 
     None

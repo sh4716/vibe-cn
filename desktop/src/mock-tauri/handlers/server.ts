@@ -246,6 +246,8 @@ const INJECTABLE_ERRORS: Record<string, string> = {
 
 export const serverHandlers: CommandHandlerMap = {
 	get_models_folder: () => MODELS_FOLDER,
+	get_bundled_models_folder: () => null,
+	resolve_helper_model_path_cmd: (args) => `${MODELS_FOLDER}/${String(args?.filename ?? '')}`,
 
 	// ({ modelPath }) - every mock model reports the same whisper capabilities.
 	get_model_metadata: () => ({

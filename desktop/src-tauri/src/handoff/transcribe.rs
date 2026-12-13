@@ -247,9 +247,13 @@ impl HandoffHandler {
         let metadata = crate::server::ServerProcess::model_metadata_with(&client, &base_url, &settings.path)
             .await
             .map_err(|error| TransferError::new("model_metadata_failed", format!("{error:#}")))?;
-        let models_folder = crate::cmd::app::get_models_folder(self.app_handle.clone())
+        let vad_folder = crate::portable::resolve_helper_model_path(&self.app_handle, VAD_MODEL_FILENAME)
+            .ok()
+            .and_then(|p| p.parent().map(std::path::Path::to_path_buf))
+            .map(Ok)
+            .unwrap_or_else(|| crate::cmd::app::get_models_folder(self.app_handle.clone()))
             .map_err(|error| TransferError::new("invalid_request", format!("{error:#}")))?;
-        let vad_model = required_vad_model(metadata.capabilities.requires_vad, &models_folder)?;
+        let vad_model = required_vad_model(metadata.capabilities.requires_vad, &vad_folder)?;
 
         let force_simplified = crate::zh_convert::is_enabled_in_store(&self.app_handle);
         let init_prompt = if force_simplified {
