@@ -122,9 +122,9 @@ jobs:
             --disable-ffplay \
             --disable-ffprobe \
             --disable-autodetect \
+            --disable-iconv \
             --enable-zlib \
             --enable-bzlib \
-            --enable-iconv \
             --arch="${{ matrix.ffmpeg_arch }}" \
             --target-os=darwin \
             --sysroot="$SDKROOT" \
