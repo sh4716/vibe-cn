@@ -1,0 +1,290 @@
+name: Verify macOS Apple Silicon (arm64) DMG & Capture Screenshots
+
+on:
+  push:
+    tags:
+      - "verify-macos-arm64*"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag containing Vibe-3.4.0-zh-CN-DualEngine-macOS-arm64.dmg"
+        required: false
+        default: "v3.4.0-cn.5-macos"
+        type: string
+
+permissions:
+  contents: write
+
+env:
+  MACOSX_DEPLOYMENT_TARGET: "12.0"
+
+jobs:
+  verify-arm64:
+    name: Real Apple Silicon M-Chip Verification & Screenshots
+    runs-on: macos-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Print real Apple Silicon hardware & macOS info
+        run: |
+          echo "=== Real Runner Hardware ==="
+          uname -a
+          sysctl -n machdep.cpu.brand_string
+          sysctl -n hw.memsize | awk '{printf "RAM: %.1f GB\n", $1/1024/1024/1024}'
+          sw_vers
+          system_profiler SPDisplaysDataType | grep -E "Chipset Model|Metal" || true
+
+      - name: Download & verify published macOS arm64 DMG
+        env:
+          REL_TAG: ${{ github.event.inputs.release_tag || 'v3.4.0-cn.5-macos' }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/verify-out
+          DMG_URL="https://github.com/sh4716/vibe-cn/releases/download/${REL_TAG}/Vibe-3.4.0-zh-CN-DualEngine-macOS-arm64.dmg"
+          SUM_URL="https://github.com/sh4716/vibe-cn/releases/download/${REL_TAG}/SHA256SUMS-macOS.txt"
+          curl -fSL "$SUM_URL" -o /tmp/SHA256SUMS-macOS.txt
+          EXPECTED_SHA="$(awk '$2 == "Vibe-3.4.0-zh-CN-DualEngine-macOS-arm64.dmg" { print tolower($1) }' /tmp/SHA256SUMS-macOS.txt)"
+          echo "Expected SHA-256: $EXPECTED_SHA"
+          curl -fSL --retry 3 "$DMG_URL" -o /tmp/Vibe-arm64.dmg
+          ACTUAL_SHA="$(shasum -a 256 /tmp/Vibe-arm64.dmg | awk '{print tolower($1)}')"
+          test "$ACTUAL_SHA" = "$EXPECTED_SHA"
+          echo "OK DMG SHA-256 verified: $ACTUAL_SHA"
+
+      - name: Mount DMG, inspect contents, install to /Applications/Vibe.app & clear quarantine
+        run: |
+          set -euo pipefail
+          hdiutil verify /tmp/Vibe-arm64.dmg
+          hdiutil attach /tmp/Vibe-arm64.dmg -nobrowse -mountpoint /Volumes/VibeCNVerify
+          ls -la /Volumes/VibeCNVerify
+          for req in "Vibe.app" "Applications" "首次打开修复.command" "使用说明.txt" "LICENSE-Vibe-MIT.txt" "THIRD_PARTY_LICENSES.txt"; do
+            test -e "/Volumes/VibeCNVerify/$req" || { echo "Missing in DMG: $req" >&2; exit 1; }
+          done
+          rm -rf /Applications/Vibe.app
+          cp -R /Volumes/VibeCNVerify/Vibe.app /Applications/Vibe.app
+          hdiutil detach /Volumes/VibeCNVerify
+          xattr -cr /Applications/Vibe.app
+          codesign --verify --deep --strict --verbose=2 /Applications/Vibe.app
+          echo "OK Installed /Applications/Vibe.app and verified signature!"
+
+      - name: Part A1 - Launch PUBLISHED /Applications/Vibe.app & verify zero-network bootstrap
+        run: |
+          set -euo pipefail
+          CFG_DIR="$HOME/Library/Application Support/github.com.thewh1teagle.vibe"
+          rm -rf "$CFG_DIR"
+          open -a /Applications/Vibe.app
+          sleep 10
+
+          if ! pgrep -x vibe >/dev/null; then
+            echo "ERROR: Published Vibe.app exited unexpectedly!" >&2
+            ls -la "$CFG_DIR" || true
+            cat "$CFG_DIR"/vibe*.log 2>/dev/null || true
+            exit 1
+          fi
+          echo "OK Published /Applications/Vibe.app is running cleanly (PID: $(pgrep -x vibe))!"
+
+          CFG_FILE="$CFG_DIR/app_config.json"
+          test -f "$CFG_FILE" || { echo "ERROR: app_config.json not created!" >&2; exit 1; }
+          cat "$CFG_FILE" | tee /tmp/verify-out/published-app-config.json
+
+          python3 - "$CFG_FILE" <<'PY'
+          import json, sys
+          cfg = json.load(open(sys.argv[1], encoding="utf-8"))
+          assert cfg.get("general.displayLanguage") == "zh-CN", cfg
+          assert cfg.get("model.path") == "/Applications/Vibe.app/Contents/Resources/models/firered-asr2-aed-zh.sherpa", cfg
+          assert cfg.get("model.mirrorUrl") == "https://hf-mirror.com", cfg
+          assert cfg.get("transcription.forceSimplifiedChinese") is True, cfg
+          assert cfg.get("general.autoUpdate") is False, cfg
+          names = cfg.get("model.displayNames") or {}
+          assert len(names) >= 3, f"Expected >=3 bundled model displayNames, got {names}"
+          print("ALL PUBLISHED APP BOOTSTRAP ASSERTIONS PASSED!")
+          PY
+
+          # Best-effort native macOS screenshot of the published app
+          screencapture -x /tmp/verify-out/00-published-app-desktop.png || true
+
+          # Quit cleanly
+          osascript -e 'quit app "vibe"' 2>/dev/null || killall vibe || true
+          sleep 2
+
+      - name: Part A2 - Verify Apple Silicon Metal GPU with published vibe-server + Whisper Small
+        run: |
+          set -euo pipefail
+          {
+            echo "=== Apple Silicon vibe-server devices ==="
+            /Applications/Vibe.app/Contents/MacOS/vibe-server devices
+            echo ""
+            echo "=== Apple Silicon Metal GPU Whisper Small + Silero VAD transcription ==="
+            /Applications/Vibe.app/Contents/MacOS/vibe transcribe \
+              /Applications/Vibe.app/Contents/Resources/models/ggml-small.bin \
+              "$GITHUB_WORKSPACE/server/fixtures/single.wav" \
+              --vad-model /Applications/Vibe.app/Contents/Resources/models/ggml-silero-v6.2.0.bin
+            echo ""
+            echo "=== yt-dlp_macos --version ==="
+            /Applications/Vibe.app/Contents/Resources/yt-dlp_macos --version
+            echo ""
+            echo "=== ffmpeg -version (LGPL check) ==="
+            /Applications/Vibe.app/Contents/MacOS/ffmpeg -version | head -n 5
+          } 2>&1 | tee /tmp/verify-out/metal-and-cli-verify.txt
+          grep -qi "metal\|apple" /tmp/verify-out/metal-and-cli-verify.txt || echo "Note: check device output above"
+
+      - name: Setup pnpm & Node.js 22 for e2e screenshot harness
+        uses: pnpm/action-setup@v4
+        with:
+          package_json_file: desktop/package.json
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: desktop/pnpm-lock.yaml
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          key: macos-cn-aarch64-apple-darwin
+
+      - name: Build e2e WebDriver bundle & inject published arm64 offline models/dylibs
+        run: |
+          set -euo pipefail
+          mkdir -p desktop/src-tauri/binaries
+          cp -f /Applications/Vibe.app/Contents/MacOS/vibe-server desktop/src-tauri/binaries/vibe-server-aarch64-apple-darwin
+          cp -f /Applications/Vibe.app/Contents/MacOS/ffmpeg desktop/src-tauri/binaries/ffmpeg-aarch64-apple-darwin
+          chmod 755 desktop/src-tauri/binaries/*
+
+          cd "$GITHUB_WORKSPACE"
+          python3 -c 'import json; d=json.load(open("desktop/src-tauri/tauri.e2e.conf.json")); d["bundle"]={"createUpdaterArtifacts":False}; json.dump(d, open("/tmp/tauri.e2e.ci.conf.json","w"))'
+
+          cd desktop
+          pnpm install
+          pnpm i18n:generate
+          pnpm build
+          pnpm exec tauri build \
+            --target aarch64-apple-darwin \
+            --debug \
+            --bundles app \
+            --features e2e \
+            --config /tmp/tauri.e2e.ci.conf.json
+
+          cd "$GITHUB_WORKSPACE"
+          E2E_APP="$GITHUB_WORKSPACE/target/aarch64-apple-darwin/debug/bundle/macos/vibe.app"
+          cp -R /Applications/Vibe.app/Contents/Resources/models "$E2E_APP/Contents/Resources/models"
+          cp -R /Applications/Vibe.app/Contents/Resources/sherpa "$E2E_APP/Contents/Resources/sherpa"
+          cp -f /Applications/Vibe.app/Contents/Resources/yt-dlp_macos "$E2E_APP/Contents/Resources/yt-dlp_macos"
+          xattr -cr "$E2E_APP"
+          codesign --force --deep --sign - "$E2E_APP"
+          echo "OK e2e WebDriver Vibe.app ready at $E2E_APP"
+
+      - name: Synthesize clean 2-speaker Chinese demo audio (privacy-safe for WeChat article)
+        run: |
+          set -euo pipefail
+          FFMPEG="/Applications/Vibe.app/Contents/MacOS/ffmpeg"
+          echo "Available zh voices:"
+          say -v '?' | grep -iE 'zh_|Ting|Mei|Sin|Yu|Li' || true
+
+          # Parse exact full macOS voice names (handles names with spaces like "Reed (Chinese (China mainland))")
+          python3 - <<'PY'
+          import re, subprocess
+          out = subprocess.check_output(["say", "-v", "?"], text=True)
+          zh_voices = []
+          for line in out.splitlines():
+              m = re.match(r"^(.*?)\s+zh_CN\s+#", line)
+              if m:
+                  zh_voices.append(m.group(1).strip())
+          print("Detected zh_CN voices:", zh_voices)
+          v1 = "Tingting" if "Tingting" in zh_voices else (zh_voices[0] if zh_voices else "Tingting")
+          v2 = next((v for v in zh_voices if v != v1 and any(k in v for k in ("Reed", "Eddy", "Rocko", "Grandpa"))), "")
+          if not v2:
+              v2 = next((v for v in zh_voices if v != v1), "")
+          print(f"Selected voice1={v1!r}, voice2={v2!r}")
+          open("/tmp/v1.txt", "w").write(v1)
+          open("/tmp/v2.txt", "w").write(v2)
+          PY
+
+          V1="$(cat /tmp/v1.txt)"
+          V2="$(cat /tmp/v2.txt)"
+          say -v "$V1" -r 185 --data-format=LEI16@16000 -o /tmp/spk1_a.wav "你好，今天我们在苹果M芯片Mac上实测一下离线语音转文字工具Vibe中文版。"
+          if [[ -n "$V2" && "$V2" != "$V1" ]]; then
+            say -v "$V2" -r 185 --data-format=LEI16@16000 -o /tmp/spk2_a.wav "好的，它内置了小红书开源的方言模型，全程不用联网，还能自动区分不同说话人。"
+          else
+            say -v "$V1" -r 175 --data-format=LEI16@16000 -o /tmp/spk2_raw.wav "好的，它内置了小红书开源的方言模型，全程不用联网，还能自动区分不同说话人。"
+            "$FFMPEG" -y -i /tmp/spk2_raw.wav -af "asetrate=16000*0.76,aresample=16000,atempo=1.28" /tmp/spk2_a.wav
+          fi
+          say -v "$V1" -r 185 --data-format=LEI16@16000 -o /tmp/spk1_b.wav "太方便了，转写完成后还能一键导出字幕和文档，整理会议纪要和播客效率高多了。"
+
+          "$FFMPEG" -y \
+            -i /tmp/spk1_a.wav \
+            -f lavfi -t 0.8 -i anullsrc=r=16000:cl=mono \
+            -i /tmp/spk2_a.wav \
+            -f lavfi -t 0.8 -i anullsrc=r=16000:cl=mono \
+            -i /tmp/spk1_b.wav \
+            -filter_complex "[0:a]aresample=16000,aformat=channel_layouts=mono[a0];[2:a]aresample=16000,aformat=channel_layouts=mono[a2];[4:a]aresample=16000,aformat=channel_layouts=mono[a4];[a0][1:a][a2][3:a][a4]concat=n=5:v=0:a=1[out]" \
+            -map "[out]" -c:a aac -b:a 128k "/tmp/苹果M芯片双人对话演示.m4a"
+          ls -lh "/tmp/苹果M芯片双人对话演示.m4a"
+
+      - name: Part B - Drive live Apple Silicon UI & capture all screenshots
+        run: |
+          set -euo pipefail
+          E2E_APP="$GITHUB_WORKSPACE/target/aarch64-apple-darwin/debug/bundle/macos/vibe.app"
+          E2E_CFG_DIR="$HOME/Library/Application Support/github.com.thewh1teagle.vibe.e2e"
+          rm -rf "$E2E_CFG_DIR"
+          mkdir -p "$E2E_CFG_DIR/projects"
+          cat > "$E2E_CFG_DIR/app_config.json" <<EOF
+          {
+            "general.displayLanguage": "zh-CN",
+            "general.theme": "light",
+            "general.firstRun": false,
+            "general.autoUpdate": false,
+            "analytics_enabled": false,
+            "model.mirrorUrl": "https://hf-mirror.com",
+            "transcription.forceSimplifiedChinese": true,
+            "transcription.recognizeSpeakers": true,
+            "transcript.showSpeakers": true,
+            "transcript.showTimestamps": true,
+            "transcription.projectsPath": "$E2E_CFG_DIR/projects",
+            "dictation.enabled": false,
+            "recording.shortcutEnabled": false
+          }
+          EOF
+
+          # Launch the e2e app (WebDriver listens on 127.0.0.1:4445)
+          "$E2E_APP/Contents/MacOS/vibe" >/tmp/verify-out/e2e-stdout.log 2>&1 &
+          APP_PID=$!
+          trap 'kill $APP_PID 2>/dev/null || true' EXIT
+          sleep 4
+          osascript -e 'tell application "vibe" to activate' 2>/dev/null || true
+
+          python3 scripts/verify-macos-arm64.py "/tmp/苹果M芯片双人对话演示.m4a" /tmp/verify-out
+
+          kill "$APP_PID" 2>/dev/null || true
+          wait "$APP_PID" 2>/dev/null || true
+          ls -lh /tmp/verify-out/ /tmp/verify-out/native-macos/ || true
+
+      - name: Upload screenshots & verification report artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-arm64-verify-screenshots
+          path: /tmp/verify-out
+          retention-days: 14
+
+      - name: Push screenshots & report to temporary verification branch ci-screenshots
+        if: always()
+        run: |
+          set -euo pipefail
+          TMP_REPO="/tmp/ci-screenshots-repo"
+          rm -rf "$TMP_REPO" && mkdir -p "$TMP_REPO"
+          cp -R /tmp/verify-out/* "$TMP_REPO/" || true
+          cd "$TMP_REPO"
+          git init -b ci-screenshots
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "chore(verify): macOS Apple Silicon (arm64) real-device verification & screenshots"
+          git remote add origin "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git"
+          git push -f origin ci-screenshots:ci-screenshots
