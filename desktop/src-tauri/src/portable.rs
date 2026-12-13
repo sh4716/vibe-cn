@@ -421,35 +421,42 @@ pub fn select_best_model_in_dir(models_dir: &Path, prefer_gpu_model: bool) -> Op
     others.into_iter().next()
 }
 
-/// Select the best valid transcription model across one or more model directories.
-pub fn select_best_model_in_dirs(dirs: &[PathBuf], prefer_gpu_model: bool) -> Option<PathBuf> {
-    let preferred: &[&str] = if prefer_gpu_model {
-        &[
-            FIRERED_MODEL_FILENAME,
-            SENSEVOICE_MODEL_FILENAME,
-            GPU_MODEL_FILENAME,
-            "whisper-large-v3-turbo.bin",
-            CPU_MODEL_FILENAME,
-            "whisper-small.bin",
-        ]
-    } else {
-        &[
-            FIRERED_MODEL_FILENAME,
-            SENSEVOICE_MODEL_FILENAME,
-            CPU_MODEL_FILENAME,
-            "whisper-small.bin",
-            GPU_MODEL_FILENAME,
-            "whisper-large-v3-turbo.bin",
-        ]
-    };
-    for name in preferred {
-        for dir in dirs {
-            let candidate = dir.join(name);
-            if is_valid_transcription_model(&candidate) {
-                return Some(candidate);
+/// Select the best valid transcription model across one or more model directories, invoking
+/// `detect_gpu` lazily **only** when neither Sherpa model is available and both a large GPU
+/// Whisper model and a small CPU Whisper model exist to disambiguate.
+///
+/// Avoiding an unconditional `vibe-server devices` probe during startup prevents macOS first-run
+/// Gatekeeper/Metal initialization (or stalled GPU drivers on Windows) from delaying app launch
+/// or blocking `bootstrap_defaults` before `model.path` is persisted.
+pub fn select_best_model_with_lazy_gpu<F>(dirs: &[PathBuf], detect_gpu: F) -> Option<PathBuf>
+where
+    F: FnOnce() -> bool,
+{
+    let find_first = |names: &[&str]| -> Option<PathBuf> {
+        for name in names {
+            for dir in dirs {
+                let candidate = dir.join(name);
+                if is_valid_transcription_model(&candidate) {
+                    return Some(candidate);
+                }
             }
         }
+        None
+    };
+
+    if let Some(sherpa_model) = find_first(&[FIRERED_MODEL_FILENAME, SENSEVOICE_MODEL_FILENAME]) {
+        return Some(sherpa_model);
     }
+
+    let gpu_whisper = find_first(&[GPU_MODEL_FILENAME, "whisper-large-v3-turbo.bin"]);
+    let cpu_whisper = find_first(&[CPU_MODEL_FILENAME, "whisper-small.bin"]);
+    match (gpu_whisper, cpu_whisper) {
+        (Some(gpu), Some(cpu)) => return Some(if detect_gpu() { gpu } else { cpu }),
+        (Some(gpu), None) => return Some(gpu),
+        (None, Some(cpu)) => return Some(cpu),
+        (None, None) => {}
+    }
+
     let mut others: Vec<PathBuf> = Vec::new();
     for dir in dirs {
         if let Ok(entries) = std::fs::read_dir(dir) {
@@ -463,6 +470,11 @@ pub fn select_best_model_in_dirs(dirs: &[PathBuf], prefer_gpu_model: bool) -> Op
     }
     others.sort();
     others.into_iter().next()
+}
+
+/// Select the best valid transcription model across one or more model directories.
+pub fn select_best_model_in_dirs(dirs: &[PathBuf], prefer_gpu_model: bool) -> Option<PathBuf> {
+    select_best_model_with_lazy_gpu(dirs, || prefer_gpu_model)
 }
 
 /// If a saved model path moved (e.g. portable folder moved to a new drive, or macOS `Vibe.app`
@@ -588,15 +600,17 @@ pub fn bootstrap_defaults(app: &AppHandle) {
             .filter(|value| !value.is_empty());
 
         let next_model = match current.as_deref() {
-            Some(saved) => relocate_model_path_in_dirs(saved, &model_dirs).or_else(|| {
-                let prefer_gpu = detect_prefer_gpu_model(app);
-                select_best_model_in_dirs(&model_dirs, prefer_gpu)
-            }),
-            None => {
-                let prefer_gpu = detect_prefer_gpu_model(app);
-                select_best_model_in_dirs(&model_dirs, prefer_gpu)
-            }
+            Some(saved) => relocate_model_path_in_dirs(saved, &model_dirs)
+                .or_else(|| select_best_model_with_lazy_gpu(&model_dirs, || detect_prefer_gpu_model(app))),
+            None => select_best_model_with_lazy_gpu(&model_dirs, || detect_prefer_gpu_model(app)),
         };
+
+        tracing::info!(
+            model_dirs = ?model_dirs,
+            current_model = ?current,
+            selected_model = ?next_model,
+            "portable bootstrap model resolution finished"
+        );
 
         if let Some(selected) = next_model {
             let selected_str = selected.to_string_lossy().to_string();
@@ -667,8 +681,10 @@ pub fn resolve_helper_model_path_cmd(app_handle: AppHandle, filename: String) ->
 #[tauri::command]
 pub async fn select_recommended_model(app_handle: AppHandle) -> CommandResult<Option<String>> {
     let dirs = all_model_dirs(&app_handle);
-    let prefer_gpu = detect_prefer_gpu_model(&app_handle);
-    Ok(select_best_model_in_dirs(&dirs, prefer_gpu).map(|path| path.to_string_lossy().to_string()))
+    Ok(
+        select_best_model_with_lazy_gpu(&dirs, || detect_prefer_gpu_model(&app_handle))
+            .map(|path| path.to_string_lossy().to_string()),
+    )
 }
 
 #[cfg(test)]
@@ -899,5 +915,60 @@ mod tests {
 
         std::fs::remove_dir_all(&user_dir).unwrap();
         std::fs::remove_dir_all(&bundled_dir).unwrap();
+    }
+
+    #[test]
+    fn lazy_gpu_detection_skips_probe_when_sherpa_or_single_whisper_exists() {
+        let dir = scratch("lazy-gpu");
+        write_dummy_ggml(&dir.join(CPU_MODEL_FILENAME));
+
+        // Only Whisper Small exists -> no GPU probe needed.
+        let mut probed = false;
+        let selected = select_best_model_with_lazy_gpu(std::slice::from_ref(&dir), || {
+            probed = true;
+            true
+        });
+        assert_eq!(selected, Some(dir.join(CPU_MODEL_FILENAME)));
+        assert!(!probed, "should not spawn GPU probe when only one Whisper tier is installed");
+
+        // Both Whisper Large v3 Turbo and Small exist (without Sherpa) -> must probe GPU.
+        write_dummy_ggml(&dir.join(GPU_MODEL_FILENAME));
+        let mut probed = false;
+        let selected = select_best_model_with_lazy_gpu(std::slice::from_ref(&dir), || {
+            probed = true;
+            true
+        });
+        assert_eq!(selected, Some(dir.join(GPU_MODEL_FILENAME)));
+        assert!(probed, "should probe GPU when both Whisper GPU and CPU models compete");
+
+        // Once FireRedASR2-AED is present, it wins immediately without probing GPU.
+        let assets = dir.join("sherpa").join("fr");
+        std::fs::create_dir_all(&assets).unwrap();
+        std::fs::write(assets.join("encoder.int8.onnx"), b"enc").unwrap();
+        std::fs::write(assets.join("decoder.int8.onnx"), b"dec").unwrap();
+        std::fs::write(assets.join("tokens.txt"), b"a 0\n").unwrap();
+        std::fs::write(
+            dir.join(FIRERED_MODEL_FILENAME),
+            r#"{
+                "version": 1,
+                "id": "firered-asr2-aed-zh",
+                "name": "FireRedASR2-AED",
+                "engine": "fire_red_asr",
+                "encoder": "sherpa/fr/encoder.int8.onnx",
+                "decoder": "sherpa/fr/decoder.int8.onnx",
+                "tokens": "sherpa/fr/tokens.txt"
+            }"#,
+        )
+        .unwrap();
+
+        let mut probed = false;
+        let selected = select_best_model_with_lazy_gpu(std::slice::from_ref(&dir), || {
+            probed = true;
+            true
+        });
+        assert_eq!(selected, Some(dir.join(FIRERED_MODEL_FILENAME)));
+        assert!(!probed, "should not spawn GPU probe when bundled Sherpa model is valid");
+
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

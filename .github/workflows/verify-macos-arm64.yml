@@ -73,22 +73,38 @@ jobs:
         run: |
           set -euo pipefail
           CFG_DIR="$HOME/Library/Application Support/github.com.thewh1teagle.vibe"
+          CFG_FILE="$CFG_DIR/app_config.json"
           rm -rf "$CFG_DIR"
+
+          save_diag() {
+            ls -la "$CFG_DIR" >/tmp/verify-out/published-cfg-ls.txt 2>&1 || true
+            cp -f "$CFG_DIR"/log_*.txt /tmp/verify-out/ 2>/dev/null || true
+            cp -f "$CFG_FILE" /tmp/verify-out/published-app-config.json 2>/dev/null || true
+            ps aux | grep -iE '[v]ibe' >/tmp/verify-out/published-ps.txt 2>&1 || true
+          }
+          trap save_diag EXIT
+
           open -a /Applications/Vibe.app
-          sleep 10
+          for i in $(seq 1 30); do
+            if [[ -f "$CFG_FILE" ]] && grep -q '"model.path"' "$CFG_FILE"; then
+              echo "model.path persisted after ${i}s"
+              sleep 3
+              break
+            fi
+            sleep 1
+          done
 
           if ! pgrep -x vibe >/dev/null; then
             echo "ERROR: Published Vibe.app exited unexpectedly!" >&2
             ls -la "$CFG_DIR" || true
-            cat "$CFG_DIR"/vibe*.log 2>/dev/null || true
+            cat "$CFG_DIR"/log_*.txt 2>/dev/null || true
             exit 1
           fi
           echo "OK Published /Applications/Vibe.app is running cleanly (PID: $(pgrep -x vibe))!"
 
-          CFG_FILE="$CFG_DIR/app_config.json"
           test -f "$CFG_FILE" || { echo "ERROR: app_config.json not created!" >&2; exit 1; }
-          cp -f "$CFG_DIR"/vibe*.log /tmp/verify-out/ 2>/dev/null || true
-          cat "$CFG_FILE" | tee /tmp/verify-out/published-app-config.json
+          save_diag
+          cat "$CFG_FILE"
 
           python3 - "$CFG_FILE" <<'PY'
           import json, sys
@@ -113,22 +129,45 @@ jobs:
       - name: Part A2 - Verify Apple Silicon Metal GPU with published vibe-server + Whisper Small
         run: |
           set -euo pipefail
-          {
-            echo "=== Apple Silicon vibe-server devices ==="
-            /Applications/Vibe.app/Contents/MacOS/vibe-server devices
-            echo ""
-            echo "=== Apple Silicon Metal GPU Whisper Small + Silero VAD transcription ==="
-            /Applications/Vibe.app/Contents/MacOS/vibe transcribe \
-              /Applications/Vibe.app/Contents/Resources/models/ggml-small.bin \
-              "$GITHUB_WORKSPACE/server/fixtures/single.wav" \
-              --vad-model /Applications/Vibe.app/Contents/Resources/models/ggml-silero-v6.2.0.bin
-            echo ""
-            echo "=== yt-dlp_macos --version ==="
-            /Applications/Vibe.app/Contents/Resources/yt-dlp_macos --version
-            echo ""
-            echo "=== ffmpeg -version (LGPL check) ==="
-            /Applications/Vibe.app/Contents/MacOS/ffmpeg -version | head -n 5
-          } 2>&1 | tee /tmp/verify-out/metal-and-cli-verify.txt
+          python3 - "$GITHUB_WORKSPACE" <<'PY' | tee /tmp/verify-out/metal-and-cli-verify.txt
+          import subprocess, sys, time
+
+          ws = sys.argv[1]
+          cmds = [
+              ("Apple Silicon vibe-server devices", ["/Applications/Vibe.app/Contents/MacOS/vibe-server", "devices"], 25),
+              (
+                  "Apple Silicon Metal GPU Whisper Small + Silero VAD transcription",
+                  [
+                      "/Applications/Vibe.app/Contents/MacOS/vibe",
+                      "transcribe",
+                      "/Applications/Vibe.app/Contents/Resources/models/ggml-small.bin",
+                      f"{ws}/server/fixtures/single.wav",
+                      "--vad-model",
+                      "/Applications/Vibe.app/Contents/Resources/models/ggml-silero-v6.2.0.bin",
+                  ],
+                  120,
+              ),
+              ("yt-dlp_macos --version", ["/Applications/Vibe.app/Contents/Resources/yt-dlp_macos", "--version"], 20),
+              ("ffmpeg -version (LGPL check)", ["/Applications/Vibe.app/Contents/MacOS/ffmpeg", "-version"], 20),
+          ]
+          for title, cmd, timeout_s in cmds:
+              print(f"=== {title} ===", flush=True)
+              t0 = time.time()
+              try:
+                  res = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout_s)
+                  elapsed = time.time() - t0
+                  out = res.stdout if title != "ffmpeg -version (LGPL check)" else "\n".join(res.stdout.splitlines()[:5])
+                  print(out.strip(), flush=True)
+                  if res.stderr.strip():
+                      print(f"[stderr] {res.stderr.strip()[:800]}", flush=True)
+                  print(f"[exit={res.returncode}, elapsed={elapsed:.2f}s]\n", flush=True)
+                  if res.returncode != 0 and title != "Apple Silicon vibe-server devices":
+                      sys.exit(res.returncode)
+              except subprocess.TimeoutExpired as exc:
+                  print(f"[TIMEOUT after {timeout_s}s] stdout={exc.stdout!r} stderr={exc.stderr!r}\n", flush=True)
+                  if title != "Apple Silicon vibe-server devices":
+                      sys.exit(124)
+          PY
           grep -qi "metal\|apple" /tmp/verify-out/metal-and-cli-verify.txt || echo "Note: check device output above"
 
       - name: Setup pnpm & Node.js 22 for e2e screenshot harness
@@ -261,6 +300,9 @@ jobs:
           osascript -e 'tell application "vibe" to activate' 2>/dev/null || true
 
           python3 scripts/verify-macos-arm64.py "/tmp/苹果M芯片双人对话演示.m4a" /tmp/verify-out
+
+          cp -f "$E2E_CFG_DIR"/app_config.json /tmp/verify-out/e2e-app-config.json 2>/dev/null || true
+          cp -f "$E2E_CFG_DIR"/log_*.txt /tmp/verify-out/e2e-log.txt 2>/dev/null || true
 
           kill "$APP_PID" 2>/dev/null || true
           wait "$APP_PID" 2>/dev/null || true

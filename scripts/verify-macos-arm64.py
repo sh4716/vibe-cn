@@ -253,27 +253,66 @@ def main() -> int:
 
     # 5. Open Model Dropdown to visually show all 3 bundled offline models
     print("=== Shot 5: Settings -> Models Dropdown Expanded ===", flush=True)
-    clicked_dropdown = js(
+    dropdown_opened = False
+    try:
+        # Use genuine WebDriver element click (Radix Select listens for pointerdown / click / Enter)
+        elems = wd_call("POST", f"/session/{sid}/elements", {"using": "css selector", "value": 'button[role="combobox"]'}) or []
+        for elem in elems:
+            eid = elem.get(ELEMENT_KEY)
+            if not eid:
+                continue
+            txt = wd_call("GET", f"/session/{sid}/element/{eid}/text") or ""
+            if any(k in txt for k in ("FireRedASR2", "Whisper", "SenseVoice", "选择模型")):
+                wd_call("POST", f"/session/{sid}/element/{eid}/click", {})
+                dropdown_opened = True
+                break
+    except Exception as err:  # noqa: BLE001
+        print(f"  [warn] WebDriver combobox click failed: {err}", flush=True)
+
+    time.sleep(0.6)
+    dropdown_items = js(
         sid,
-        """
-        const triggers = Array.from(document.querySelectorAll('button[role="combobox"]'));
-        const target = triggers.find(b => (b.innerText || '').includes('FireRedASR2') || (b.innerText || '').includes('Whisper') || (b.innerText || '').includes('SenseVoice'));
-        if (target) { target.click(); return target.innerText; }
-        return null;
-        """,
-    )
-    time.sleep(0.8)
-    if clicked_dropdown:
+        "return Array.from(document.querySelectorAll('[role=\"option\"]')).map(el => el.innerText.trim());",
+    ) or []
+    if not dropdown_items:
+        js(
+            sid,
+            """
+            const triggers = Array.from(document.querySelectorAll('button[role="combobox"]'));
+            const target = triggers.find(b => /FireRedASR2|Whisper|SenseVoice/.test(b.innerText || '')) || triggers[0];
+            if (target) {
+              target.focus();
+              target.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' }));
+              target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true }));
+              target.click();
+            }
+            """,
+        )
+        time.sleep(0.8)
         dropdown_items = js(
             sid,
             "return Array.from(document.querySelectorAll('[role=\"option\"]')).map(el => el.innerText.trim());",
-        )
-        print(f"  Bundled model options visible: {dropdown_items}", flush=True)
-        report["checks"]["dropdown_models"] = dropdown_items
+        ) or []
+
+    print(f"  Bundled model options visible (opened={dropdown_opened}): {dropdown_items}", flush=True)
+    report["checks"]["dropdown_models"] = dropdown_items
+    if dropdown_items:
         report["shots"].append(capture_shot(sid, out_dir, "05-macos-arm64-设置-三模型切换"))
-        # Close dropdown with Escape
         js(sid, "document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));")
         time.sleep(0.4)
+
+    # 5b. Settings -> Transcription (shows 强制简体中文 + 识别说话人)
+    print("=== Shot 5b: Settings -> Transcription ===", flush=True)
+    js(
+        sid,
+        """
+        const navBtns = Array.from(document.querySelectorAll('nav button'));
+        const tr = navBtns.find(b => (b.innerText || '').includes('转写') || (b.innerText || '').includes('Transcription'));
+        if (tr) tr.click();
+        """,
+    )
+    time.sleep(0.9)
+    report["shots"].append(capture_shot(sid, out_dir, "09-macos-arm64-设置-转写与说话人分离"))
 
     # 6. Settings -> General
     print("=== Shot 6: Settings -> General ===", flush=True)
@@ -325,7 +364,22 @@ def main() -> int:
         if (sw && sw.getAttribute('aria-checked') !== 'true') sw.click();
         """,
     )
-    time.sleep(2.5)
+    qr_ready = wait_js(
+        sid,
+        """
+        const txt = document.body?.innerText || '';
+        const hasUrl = /http:\\/\\/[0-9.]+:[0-9]+/.test(txt);
+        const hasQrSvg = Array.from(document.querySelectorAll('svg')).some(s => {
+          const r = s.getBoundingClientRect();
+          return r.width >= 120 && r.height >= 120;
+        });
+        return hasUrl || hasQrSvg;
+        """,
+        timeout_sec=12,
+        poll=0.5,
+    )
+    time.sleep(1.0)
+    report["checks"]["phone_lan_qr_ready"] = bool(qr_ready)
     report["shots"].append(capture_shot(sid, out_dir, "08-macos-arm64-设置-手机局域网扫码"))
 
     # Verify zero CSP violations
