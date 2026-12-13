@@ -92,8 +92,8 @@ Dual-Engine Offline distributions.
 4. Media, Conversion, Dictionaries, Runtime & Packaging Utilities
 --------------------------------------------------------------------------------
 - FFmpeg (Windows: ffmpeg.exe LGPL v3.0 static build by BtbN; macOS: ffmpeg
-  built from official FFmpeg n7.1.1 source with --enable-version3 --disable-gpl
-  --disable-nonfree; invoked strictly as a standalone CLI subprocess):
+  built from official FFmpeg n7.1.6 source with --enable-version3 and no GPL/
+  nonfree flags; invoked strictly as a standalone CLI subprocess):
   Windows build source: https://github.com/BtbN/FFmpeg-Builds
   Upstream source: https://ffmpeg.org/download.html
   License: GNU Lesser General Public License (LGPL) version 3.0

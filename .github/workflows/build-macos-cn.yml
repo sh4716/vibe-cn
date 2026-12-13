@@ -17,7 +17,7 @@ permissions:
 
 env:
   MACOSX_DEPLOYMENT_TARGET: "12.0"
-  FFMPEG_VERSION: "n7.1.1"
+  FFMPEG_VERSION: "n7.1.6"
   SHERPA_VERSION: "v2.0.3"
   YTDLP_VERSION: "2026.12.12"
 
@@ -93,27 +93,30 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .cache/ffmpeg-${{ matrix.ffmpeg_arch }}
-          key: macos-ffmpeg-lgpl-${{ env.FFMPEG_VERSION }}-${{ matrix.ffmpeg_arch }}-v1
+          key: macos-ffmpeg-lgpl-${{ env.FFMPEG_VERSION }}-${{ matrix.ffmpeg_arch }}-v2
 
       - name: Build pure-LGPL FFmpeg for ${{ matrix.ffmpeg_arch }} (macOS 12.0+)
         if: steps.cache-ffmpeg.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           mkdir -p .cache/ffmpeg-${{ matrix.ffmpeg_arch }} /tmp/ffmpeg-build
-          if [[ "${{ matrix.ffmpeg_arch }}" == "x86_64" ]]; then
-            brew install nasm
-          fi
           curl -fSL "https://github.com/FFmpeg/FFmpeg/archive/refs/tags/${FFMPEG_VERSION}.tar.gz" -o /tmp/ffmpeg.tar.gz
           tar -xzf /tmp/ffmpeg.tar.gz -C /tmp/ffmpeg-build
-          cd /tmp/ffmpeg-build/FFmpeg-${FFMPEG_VERSION}
-          EXTRA_CROSS=()
-          if [[ "${{ matrix.ffmpeg_arch }}" == "x86_64" && "$(uname -m)" == "arm64" ]]; then
-            EXTRA_CROSS+=(--enable-cross-compile)
+          cd "/tmp/ffmpeg-build/FFmpeg-${FFMPEG_VERSION}"
+
+          SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
+          EXTRA_ARGS=()
+          if [[ "${{ matrix.ffmpeg_arch }}" == "x86_64" ]]; then
+            EXTRA_ARGS+=(--disable-x86asm)
+            if [[ "$(uname -m)" == "arm64" ]]; then
+              EXTRA_ARGS+=(--enable-cross-compile)
+            fi
           fi
-          ./configure \
+
+          # Strip Homebrew from PATH during FFmpeg configure/make so arm64 /opt/homebrew
+          # libraries can never pollute either arm64 or x86_64 builds.
+          if ! PATH="/usr/bin:/bin:/usr/sbin:/sbin" ./configure \
             --enable-version3 \
-            --disable-gpl \
-            --disable-nonfree \
             --disable-doc \
             --disable-debug \
             --disable-ffplay \
@@ -122,17 +125,21 @@ jobs:
             --enable-zlib \
             --enable-bzlib \
             --enable-iconv \
-            --enable-audiotoolbox \
-            --enable-videotoolbox \
             --arch="${{ matrix.ffmpeg_arch }}" \
             --target-os=darwin \
+            --sysroot="$SDKROOT" \
             --cc="clang -arch ${{ matrix.ffmpeg_arch }}" \
             --cxx="clang++ -arch ${{ matrix.ffmpeg_arch }}" \
             --ld="clang -arch ${{ matrix.ffmpeg_arch }}" \
             --extra-cflags="-arch ${{ matrix.ffmpeg_arch }} -mmacosx-version-min=12.0 -O2" \
             --extra-ldflags="-arch ${{ matrix.ffmpeg_arch }} -mmacosx-version-min=12.0" \
-            "${EXTRA_CROSS[@]}"
-          make -j"$(sysctl -n hw.ncpu)" ffmpeg
+            ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}; then
+            echo "=== FFmpeg configure failed; tail of ffbuild/config.log ==="
+            tail -n 80 ffbuild/config.log || true
+            exit 1
+          fi
+
+          PATH="/usr/bin:/bin:/usr/sbin:/sbin" make -j"$(sysctl -n hw.ncpu)" ffmpeg
           cp ffmpeg "$GITHUB_WORKSPACE/.cache/ffmpeg-${{ matrix.ffmpeg_arch }}/ffmpeg"
           chmod 755 "$GITHUB_WORKSPACE/.cache/ffmpeg-${{ matrix.ffmpeg_arch }}/ffmpeg"
           file "$GITHUB_WORKSPACE/.cache/ffmpeg-${{ matrix.ffmpeg_arch }}/ffmpeg"
@@ -335,7 +342,7 @@ jobs:
           VIBE_TEST_FFMPEG_PATH="$APP_BUNDLE/Contents/MacOS/ffmpeg" \
           VIBE_TEST_AUDIO_PATH="$GITHUB_WORKSPACE/server/fixtures/multi.wav" \
           VIBE_TEST_DIARIZE=1 \
-          "${RUN_PREFIX[@]}" "$TEST_BIN" sherpa::tests::live_smoke_test_sherpa_engine --ignored --exact --nocapture
+          ${RUN_PREFIX[@]+"${RUN_PREFIX[@]}"} "$TEST_BIN" sherpa::tests::live_smoke_test_sherpa_engine --ignored --exact --nocapture
 
           echo "--- Smoke Test 2: SenseVoiceSmall (auto language) ---"
           VIBE_SHERPA_DLL_DIR="$APP_BUNDLE/Contents/Resources/sherpa" \
@@ -343,7 +350,7 @@ jobs:
           VIBE_TEST_FFMPEG_PATH="$APP_BUNDLE/Contents/MacOS/ffmpeg" \
           VIBE_TEST_AUDIO_PATH="$GITHUB_WORKSPACE/server/fixtures/single.wav" \
           VIBE_TEST_LANG=auto \
-          "${RUN_PREFIX[@]}" "$TEST_BIN" sherpa::tests::live_smoke_test_sherpa_engine --ignored --exact --nocapture
+          ${RUN_PREFIX[@]+"${RUN_PREFIX[@]}"} "$TEST_BIN" sherpa::tests::live_smoke_test_sherpa_engine --ignored --exact --nocapture
 
       - name: Upload checksum artifact for finalize job
         uses: actions/upload-artifact@v4

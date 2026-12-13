@@ -254,7 +254,7 @@ if [[ "$ARCH_NAME" == "x64" && "$(uname -m)" == "arm64" ]]; then
 fi
 
 if [[ "$CAN_EXEC" -eq 1 ]]; then
-  FF_VER="$("${RUN_PREFIX[@]}" "$APP_BUNDLE/Contents/MacOS/ffmpeg" -version | head -n 5)"
+  FF_VER="$(${RUN_PREFIX[@]+"${RUN_PREFIX[@]}"} "$APP_BUNDLE/Contents/MacOS/ffmpeg" -version | head -n 5)"
   echo "$FF_VER"
   if echo "$FF_VER" | grep -Eq -- '--enable-gpl|--enable-nonfree'; then
     echo "Compliance guardrail FAILED: bundled ffmpeg contains --enable-gpl or --enable-nonfree!" >&2
@@ -262,10 +262,10 @@ if [[ "$CAN_EXEC" -eq 1 ]]; then
   fi
   echo "  OK LGPL ffmpeg verified!"
 
-  YTDLP_VER="$("${RUN_PREFIX[@]}" "$RES_DIR/yt-dlp_macos" --version)"
+  YTDLP_VER="$(${RUN_PREFIX[@]+"${RUN_PREFIX[@]}"} "$RES_DIR/yt-dlp_macos" --version)"
   echo "  OK yt-dlp_macos version: $YTDLP_VER"
 
-  "${RUN_PREFIX[@]}" "$APP_BUNDLE/Contents/MacOS/vibe-server" devices || true
+  ${RUN_PREFIX[@]+"${RUN_PREFIX[@]}"} "$APP_BUNDLE/Contents/MacOS/vibe-server" devices || true
   echo "  OK vibe-server launched cleanly!"
 fi
 
