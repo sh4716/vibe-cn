@@ -214,26 +214,56 @@ def main() -> int:
     print(f"  Drag-drop emit result: {emit_res}", flush=True)
     report["checks"]["drag_drop_emit"] = emit_res
 
-    # Capture mid-transcription screenshot if visible within first few seconds
-    time.sleep(2.5)
+    # Capture mid-transcription screenshot once active progress UI (aurora shimmer / stage text) appears
+    wait_js(
+        sid,
+        """
+        const txt = document.body?.innerText || '';
+        return txt.includes('正在准备') || txt.includes('正在识别') || txt.includes('正在转录') || txt.includes('正在开始');
+        """,
+        timeout_sec=15,
+        poll=0.3,
+    )
+    time.sleep(0.6)
     report["shots"].append(capture_shot(sid, out_dir, "02-macos-arm64-转换进行中"))
 
-    # Wait up to 180s for transcription completion (export button or speaker label appears & spinner disappears)
+    # Wait up to 180s for REAL transcription completion (actual spoken phrases not in filename + no active progress + Export enabled)
     print("  Waiting for FireRedASR2 + Pyannote 3.0 diarization to complete...", flush=True)
     finished = wait_js(
         sid,
         """
         const txt = document.body?.innerText || '';
-        const hasAudioContent = (txt.includes('苹果') || txt.includes('芯片') || txt.includes('离线') || txt.includes('语音') || txt.includes('方言') || txt.includes('说话人'));
-        const hasExportOrDone = txt.includes('导出') || txt.includes('复制') || txt.includes('说话人 1');
-        const stillWorking = txt.includes('正在加载模型') || txt.includes('正在分离说话人') || txt.includes('正在准备') || txt.includes('正在转写');
-        return hasAudioContent && hasExportOrDone && !stillWorking;
+        const hasSpokenTranscript = (
+          txt.includes('小红书') ||
+          txt.includes('方言') ||
+          txt.includes('离线') ||
+          txt.includes('方便') ||
+          txt.includes('字幕') ||
+          txt.includes('纪要') ||
+          txt.includes('说话人 1') ||
+          txt.includes('说话人1')
+        );
+        const stillWorking = (
+          txt.includes('进行中') ||
+          txt.includes('排队中') ||
+          txt.includes('加载中') ||
+          txt.includes('正在准备') ||
+          txt.includes('正在加载') ||
+          txt.includes('正在识别说话人') ||
+          txt.includes('正在分离说话人') ||
+          txt.includes('正在开始转录') ||
+          txt.includes('正在转录') ||
+          txt.includes('正在转写')
+        );
+        const exportBtn = Array.from(document.querySelectorAll('button')).find(b => (b.innerText || '').includes('导出'));
+        const exportReady = Boolean(exportBtn && !exportBtn.disabled);
+        return hasSpokenTranscript && !stillWorking && exportReady;
         """,
         timeout_sec=180,
-        poll=1.5,
+        poll=1.0,
     )
-    time.sleep(2.0)
-    transcript_text = js(sid, "return (document.body?.innerText || '').slice(0, 1500)")
+    time.sleep(1.5)
+    transcript_text = js(sid, "return (document.body?.innerText || '').slice(0, 2000)")
     print(f"  Transcription finished={finished}\n  Visible text:\n{transcript_text}\n", flush=True)
     report["checks"]["transcription_finished"] = bool(finished)
     report["checks"]["transcript_preview"] = transcript_text
@@ -301,18 +331,23 @@ def main() -> int:
         js(sid, "document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));")
         time.sleep(0.4)
 
-    # 5b. Settings -> Transcription (shows 强制简体中文 + 识别说话人)
+    # 5b. Settings -> Transcription (sidebar label in zh-CN is "转录")
     print("=== Shot 5b: Settings -> Transcription ===", flush=True)
-    js(
+    clicked_tr = js(
         sid,
         """
         const navBtns = Array.from(document.querySelectorAll('nav button'));
-        const tr = navBtns.find(b => (b.innerText || '').includes('转写') || (b.innerText || '').includes('Transcription'));
-        if (tr) tr.click();
+        const tr = navBtns.find(b => {
+          const t = (b.innerText || '').trim();
+          return t === '转录' || t.includes('转录') || t.includes('转写') || t.includes('Transcription');
+        });
+        if (tr) { tr.click(); return tr.innerText.trim(); }
+        return null;
         """,
     )
-    time.sleep(0.9)
-    report["shots"].append(capture_shot(sid, out_dir, "09-macos-arm64-设置-转写与说话人分离"))
+    time.sleep(1.0)
+    report["checks"]["settings_transcription_tab"] = clicked_tr
+    report["shots"].append(capture_shot(sid, out_dir, "09-macos-arm64-设置-转录与说话人分离"))
 
     # 6. Settings -> General
     print("=== Shot 6: Settings -> General ===", flush=True)
