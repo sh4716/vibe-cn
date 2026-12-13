@@ -414,7 +414,9 @@ pub fn relocate_model_path_in_dirs(saved_path: &str, dirs: &[PathBuf]) -> Option
     if is_valid_transcription_model(existing) {
         return Some(existing.to_path_buf());
     }
-    let file_name = existing.file_name()?;
+    let file_name = saved_path
+        .rsplit(['/', '\\'])
+        .find(|segment| !segment.is_empty())?;
     for dir in dirs {
         let candidate = dir.join(file_name);
         if is_valid_transcription_model(&candidate) {

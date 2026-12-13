@@ -80,13 +80,14 @@ jobs:
         with:
           key: macos-cn-${{ matrix.target }}
 
-      - name: Install frontend dependencies & verify TypeScript / Vitest
+      - name: Install frontend dependencies, verify tests & build dist
         working-directory: ./desktop
         run: |
           pnpm install
           pnpm i18n:generate
           pnpm exec tsc --noEmit
           pnpm test -- --run
+          pnpm build
 
       - name: Cache pure-LGPL FFmpeg (${{ matrix.ffmpeg_arch }})
         id: cache-ffmpeg
@@ -94,6 +95,7 @@ jobs:
         with:
           path: .cache/ffmpeg-${{ matrix.ffmpeg_arch }}
           key: macos-ffmpeg-lgpl-${{ env.FFMPEG_VERSION }}-${{ matrix.ffmpeg_arch }}-v2
+          save-always: true
 
       - name: Build pure-LGPL FFmpeg for ${{ matrix.ffmpeg_arch }} (macOS 12.0+)
         if: steps.cache-ffmpeg.outputs.cache-hit != 'true'
@@ -164,6 +166,7 @@ jobs:
         with:
           path: .cache/cn-assets/models
           key: vibe-cn-offline-models-v2
+          save-always: true
 
       - name: Download & verify offline AI models, yt-dlp_macos & sherpa-onnx (${{ matrix.sherpa_arch }})
         run: |
