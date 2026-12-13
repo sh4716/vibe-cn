@@ -5,11 +5,11 @@
 <h1 align="center">Vibe-CN · 中文方言双引擎离线转写便携版</h1>
 
 <p align="center">
-  <strong>基于 <a href="https://github.com/thewh1teagle/vibe">thewh1teagle/vibe</a> v3.4.0 深度中文化与本地化重构的 Windows 离线音视频转文字工具</strong>
+  <strong>基于 <a href="https://github.com/thewh1teagle/vibe">thewh1teagle/vibe</a> v3.4.0 深度中文化与本地化重构的 Windows &amp; macOS 离线音视频转文字工具</strong>
 </p>
 
 <p align="center">
-  简体中文默认 · 双引擎（sherpa-onnx + whisper.cpp）· 20+ 中国方言 · 离线说话人分离 · 局域网中文手机扫码传录音 · 内置 yt-dlp · 解压即用
+  简体中文默认 · 双引擎（sherpa-onnx + whisper.cpp）· 20+ 中国方言 · 离线说话人分离 · 局域网中文手机扫码传录音 · 内置 yt-dlp · 纯离线开箱即用
 </p>
 
 <p align="center">
@@ -78,13 +78,26 @@
 | **手机扫码传录音** | 跳转海外英文 GitHub Pages + 海外中继 | **彻底重构为本地局域网 HTTP 服务 + 内置纯中文手机网页**，同 Wi-Fi 秒开，零外网流量，自动避开代理 TUN 虚拟网卡并兼容微信扫码提示 |
 | **视频链接转写** | 首次需连 GitHub 下载 `yt-dlp` | **便携包直接内置 `yt-dlp.exe`**，粘贴 B 站、微博、播客、YouTube 等链接开箱即用 |
 | **简繁与中文界面** | 易输出繁体中文、部分未汉化 | 823 项完整简体中文界面；默认开启 **OpenCC 强制输出简体中文**（自动识别模式下不误改日文汉字） |
-| **模型镜像与便携化** | 直连 HuggingFace、写 `AppData` | 默认 **`hf-mirror.com` 国内镜像优先**（失败自动回退并校验 SHA-256）；完整 Windows **绿色便携模式**（`portable.flag`、`data/`、`models/` 全部就地保存，支持中文路径）；禁用上游自动更新、默认关闭遥测 |
+| **模型镜像与离线包** | 直连 HuggingFace、写 `AppData` | 默认 **`hf-mirror.com` 国内镜像优先**（失败自动回退并校验 SHA-256）；支持 **Windows 绿色便携版**（`portable.flag` 就地存储）与 **macOS Apple Silicon / Intel 离线 `.dmg`**（只读内置模型 + 可写用户目录，兼容 App Translocation）；禁用上游自动更新、默认关闭遥测 |
+
+---
+
+## 支持平台与安装说明
+
+> 本仓库仅保存**源代码与打包脚本**，不包含数 GB 的二进制模型权重与编译产物。开箱即用的离线整合包请前往 [Releases](https://github.com/sh4716/vibe-cn/releases) 或配套网盘获取。
+
+- **Windows 10 / 11（x64）**：下载自解压 `.exe` 或 `.zip` 便携包，解压到任意目录，双击 `Vibe.exe` 即用（配置、记录与模型均保存在当前目录）。
+- **macOS 12.0+（Apple Silicon M1–M4 / Intel x86_64）**：
+  - M 系列芯片下载 `Vibe-3.4.0-zh-CN-DualEngine-macOS-arm64.dmg`（Whisper 引擎支持 Metal GPU 加速）；
+  - Intel 芯片下载 `Vibe-3.4.0-zh-CN-DualEngine-macOS-x64.dmg`。
+  - 打开 `.dmg` 将 `Vibe.app` 拖入 `Applications（应用程序）`。因个人开源构建未购买苹果开发者公证，首次打开若提示「已损坏」或「无法验证开发者」，在「终端」执行一行命令即可放行（也可右键运行包内 `首次打开修复.command`）：
+    ```bash
+    xattr -cr /Applications/Vibe.app && open /Applications/Vibe.app
+    ```
 
 ---
 
 ## 内置模型与引擎
-
-> 本仓库仅保存**源代码与打包脚本**，不包含数 GB 的二进制模型权重与编译产物。开箱即用的便携整合包请前往 [Releases](https://github.com/sh4716/vibe-cn/releases) 或配套网盘获取。
 
 便携整合包预置以下离线组件（均可在「设置 → 模型」一键切换，亦可通过内置国内镜像按需扩展 Whisper Large v3 Turbo / BELLE-2 Large v3 等模型）：
 
@@ -117,6 +130,7 @@
 - [desktop/src-tauri/src/cmd/ytdlp.rs](desktop/src-tauri/src/cmd/ytdlp.rs)：便携目录内置 `yt-dlp.exe` 探测与调用
 - [i18n/desktop/zh-CN.json](i18n/desktop/zh-CN.json)：完整简体中文语言包
 - [scripts/package-cn-portable.ps1](scripts/package-cn-portable.ps1)：Windows x64 双引擎便携版自解压 `.exe` / `.zip` 自动化打包脚本
+- [scripts/package-macos-cn.sh](scripts/package-macos-cn.sh) & [.github/workflows/build-macos-cn.yml](.github/workflows/build-macos-cn.yml)：macOS（Apple Silicon + Intel）纯 LGPL FFmpeg 编译、动态库 `@loader_path` 修复、ad-hoc 签名、实机推理冒烟测试与 LZMA `.dmg` 自动化打包流水线
 
 ---
 
